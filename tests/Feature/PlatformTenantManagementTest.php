@@ -304,6 +304,9 @@ class PlatformTenantManagementTest extends TestCase
         $response->assertSee('name="secondary_color"', false);
         $response->assertSee('name="features_present"', false);
         $response->assertSee('name="features[]"', false);
+        $response->assertSee('data-features-select-all', false);
+        $response->assertSee('data-features-clear', false);
+        $response->assertSee('data-feature-selection-count', false);
         $response->assertSee('value="'.$tenant->slug.'"', false);
         $response->assertSee('value="Trimly Demo"', false);
         $response->assertSee('value="demo@trimly.test"', false);

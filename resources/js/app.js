@@ -204,8 +204,57 @@ const setupTimezoneComboboxes = () => {
     });
 };
 
-if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', setupTimezoneComboboxes);
-} else {
+const setupFeatureBulkControls = () => {
+    document.querySelectorAll('[data-feature-controls]').forEach((controls) => {
+        if (controls.dataset.enhanced === 'true') {
+            return;
+        }
+
+        const form = controls.closest('form');
+        const checkboxes = form ? Array.from(form.querySelectorAll('input[name="features[]"]')) : [];
+        const selectAllButton = controls.querySelector('[data-features-select-all]');
+        const clearButton = controls.querySelector('[data-features-clear]');
+        const count = controls.querySelector('[data-feature-selection-count]');
+
+        if (!checkboxes.length || !selectAllButton || !clearButton || !count) {
+            return;
+        }
+
+        const syncControls = () => {
+            const selectedCount = checkboxes.filter((checkbox) => checkbox.checked).length;
+
+            count.textContent = `${selectedCount} of ${checkboxes.length} enabled`;
+            selectAllButton.disabled = selectedCount === checkboxes.length;
+            clearButton.disabled = selectedCount === 0;
+        };
+
+        const setAllFeatures = (enabled) => {
+            checkboxes.forEach((checkbox) => {
+                if (checkbox.checked !== enabled) {
+                    checkbox.checked = enabled;
+                    checkbox.dispatchEvent(new Event('change', { bubbles: true }));
+                }
+            });
+
+            syncControls();
+        };
+
+        selectAllButton.addEventListener('click', () => setAllFeatures(true));
+        clearButton.addEventListener('click', () => setAllFeatures(false));
+        checkboxes.forEach((checkbox) => checkbox.addEventListener('change', syncControls));
+
+        controls.dataset.enhanced = 'true';
+        syncControls();
+    });
+};
+
+const setupInteractiveControls = () => {
     setupTimezoneComboboxes();
+    setupFeatureBulkControls();
+};
+
+if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', setupInteractiveControls);
+} else {
+    setupInteractiveControls();
 }

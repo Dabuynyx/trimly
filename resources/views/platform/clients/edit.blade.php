@@ -164,6 +164,13 @@
                 <p>Choose which features are enabled for this client.</p>
 
                 <input type="hidden" name="features_present" value="1">
+                <div class="feature-controls" data-feature-controls>
+                    <span class="feature-selection-count" data-feature-selection-count aria-live="polite"></span>
+                    <div class="feature-control-actions">
+                        <button type="button" class="secondary-button feature-control" data-features-select-all>Select all</button>
+                        <button type="button" class="secondary-button feature-control" data-features-clear>Remove all</button>
+                    </div>
+                </div>
                 <div class="form-grid" style="grid-template-columns:repeat(auto-fill,minmax(180px,1fr))">
                     @foreach ($availableFeatures as $key => $label)
                         <label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer">
