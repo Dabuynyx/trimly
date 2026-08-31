@@ -1,0 +1,61 @@
+<?php
+
+namespace App\Http\Middleware;
+
+use Closure;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Route;
+use Symfony\Component\HttpFoundation\Response;
+
+class TrimlyRedirectIfAuthenticated
+{
+    protected static $redirectToCallback;
+
+    public static function using(callable $callback): void
+    {
+        static::$redirectToCallback = $callback;
+    }
+
+    public function handle(Request $request, Closure $next, string ...$guards): Response
+    {
+        $guards = empty($guards) ? [null] : $guards;
+
+        foreach ($guards as $guard) {
+            if (Auth::guard($guard)->check()) {
+                return redirect($this->redirectTo($request));
+            }
+        }
+
+        return $next($request);
+    }
+
+    protected function redirectTo(Request $request): ?string
+    {
+        if (static::$redirectToCallback) {
+            return call_user_func(static::$redirectToCallback, $request);
+        }
+
+        $user = Auth::user();
+
+        if ($user && $user->role === 'root') {
+            return route('platform.dashboard');
+        }
+
+        foreach (['dashboard', 'home'] as $uri) {
+            if (Route::has($uri)) {
+                return route($uri);
+            }
+        }
+
+        $routes = Route::getRoutes()->get('GET');
+
+        foreach (['dashboard', 'home'] as $uri) {
+            if (isset($routes[$uri])) {
+                return '/'.$uri;
+            }
+        }
+
+        return '/';
+    }
+}
