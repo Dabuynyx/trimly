@@ -36,7 +36,9 @@ class ClientProvisioningTest extends TestCase
         $response = $this->get('/trimly-root/clients/create');
 
         $response->assertOk();
-        $response->assertSee('<select id="timezone" name="timezone" required', false);
+        $response->assertSee('id="timezone"', false);
+        $response->assertSee('name="timezone"', false);
+        $response->assertSee('required', false);
         $response->assertSee('<option value="Asia/Amman" selected', false);
         $response->assertSee('America/New_York');
         $response->assertSee('Europe/London');

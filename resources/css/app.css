@@ -197,6 +197,72 @@ input {
     box-shadow: 0 0 0 4px rgba(91,75,255,.11);
 }
 
+.timezone-combobox {
+    position: relative;
+}
+
+.timezone-search-wrap {
+    display: none;
+}
+
+.timezone-combobox[data-enhanced="true"] .timezone-search-wrap {
+    display: block;
+}
+
+.timezone-combobox[data-enhanced="true"] .timezone-native-select {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+.timezone-options {
+    position: absolute;
+    z-index: 20;
+    top: calc(100% + 6px);
+    right: 0;
+    left: 0;
+    display: none;
+    max-height: 260px;
+    overflow-y: auto;
+    padding: 6px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface);
+    box-shadow: 0 16px 34px rgba(24, 28, 55, .14);
+}
+
+.timezone-combobox[data-open="true"] .timezone-options {
+    display: block;
+}
+
+.timezone-option {
+    padding: 10px 12px;
+    border-radius: 8px;
+    color: var(--text);
+    cursor: pointer;
+    font-size: 13px;
+}
+
+.timezone-option:hover,
+.timezone-option.is-active {
+    color: var(--primary);
+    background: var(--primary-soft);
+}
+
+.timezone-option[aria-selected="true"] {
+    font-weight: 700;
+}
+
+.timezone-empty {
+    padding: 12px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
 .auth-button {
     width: 100%;
     height: 52px;

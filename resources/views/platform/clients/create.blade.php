@@ -27,13 +27,44 @@
                         <input id="slug" type="text" name="slug" value="{{ old('slug') }}" required>
                     </div>
 
+                    @php($selectedTimezone = old('timezone', 'Asia/Amman'))
                     <div class="field">
-                        <label for="timezone">Timezone</label>
-                        <select id="timezone" name="timezone" required>
-                            @foreach($timezones as $tz)
-                                <option value="{{ $tz }}" {{ old('timezone', 'Asia/Amman') === $tz ? 'selected' : '' }}>{{ $tz }}</option>
-                            @endforeach
-                        </select>
+                        <label for="timezone-search">Timezone</label>
+                        <div class="timezone-combobox" data-timezone-combobox>
+                            <div class="timezone-search-wrap">
+                                <input
+                                    id="timezone-search"
+                                    type="search"
+                                    placeholder="Search timezones by city or region..."
+                                    role="combobox"
+                                    aria-autocomplete="list"
+                                    aria-controls="timezone-options"
+                                    aria-expanded="false"
+                                    aria-haspopup="listbox"
+                                    autocomplete="off"
+                                    data-timezone-input
+                                >
+                            </div>
+                            <select id="timezone" name="timezone" class="timezone-native-select" data-timezone-value required>
+                                @foreach($timezones as $tz)
+                                    <option value="{{ $tz }}" {{ $selectedTimezone === $tz ? 'selected' : '' }}>{{ $tz }}</option>
+                                @endforeach
+                            </select>
+                            <div id="timezone-options" class="timezone-options" role="listbox" data-timezone-options>
+                                @foreach($timezones as $tz)
+                                    <div
+                                        id="timezone-option-{{ $loop->index }}"
+                                        class="timezone-option"
+                                        role="option"
+                                        aria-selected="{{ $selectedTimezone === $tz ? 'true' : 'false' }}"
+                                        data-timezone-option
+                                        data-value="{{ $tz }}"
+                                        data-label="{{ $tz }}"
+                                    >{{ $tz }}</div>
+                                @endforeach
+                                <div class="timezone-empty" data-timezone-empty hidden>No matching timezones.</div>
+                            </div>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -114,12 +145,9 @@
                 <p>Features enabled for this client on day one.</p>
 
                 <div class="form-grid" style="grid-template-columns:repeat(auto-fill,minmax(180px,1fr))">
-                    @php
-                        $selected = old('features', $defaultFeatures);
-                    @endphp
                     @foreach ($availableFeatures as $key => $label)
                         <label style="display:flex;align-items:center;gap:8px;font-size:12px;cursor:pointer">
-                            <input type="checkbox" name="features[]" value="{{ $key }}" {{ in_array($key, $selected) ? 'checked' : '' }}>
+                            <input type="checkbox" name="features[]" value="{{ $key }}" {{ in_array($key, old('features', $defaultFeatures), true) ? 'checked' : '' }}>
                             {{ $label }}
                         </label>
                     @endforeach
