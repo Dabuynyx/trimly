@@ -36,5 +36,14 @@ class AppServiceProvider extends ServiceProvider
             ResetCommand::prohibit(true);
             WipeCommand::prohibit(true);
         }
+
+        // Register queue worker heartbeat hook
+        \Illuminate\Support\Facades\Queue::looping(function () {
+            try {
+                \App\Services\SystemHealthService::recordWorkerHeartbeat();
+            } catch (\Throwable) {
+                // Ignore failure
+            }
+        });
     }
 }
