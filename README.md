@@ -64,7 +64,7 @@ php artisan test
 ### Demo Workspace Account
 
 - Email: `demo@trimly.test`
-- Password: `TrimlyDemo!2026`
+- Password: `Demo2026`
 - Role: Manager
 - Area: `/dashboard`
 - Tenant: Trimly Demo Tenant
@@ -112,7 +112,7 @@ Tenant users have a real `tenant_id` and access the `/dashboard` workspace.
 - **Settings** — workspace configuration
 - **Audit Log** — activity tracking for managers and root
 
-### Security
+### Security & Database Safety
 
 - CSRF protection on all forms
 - Password hashing
@@ -120,3 +120,10 @@ Tenant users have a real `tenant_id` and access the `/dashboard` workspace.
 - Tenant isolation enforced via policies
 - No sensitive data exposure in views or logs
 - Root and tenant workspaces are fully separated
+- **Database Safety Shield ("Never Again")**:
+  - Test suite hard-isolated to SQLite `:memory:` with automatic fail-closed circuit breakers.
+  - Test suite automatically fakes filesystem storage to prevent touching real backup archives.
+  - Native prohibition of destructive commands (`migrate:fresh`, `migrate:refresh`, `migrate:reset`, `db:wipe`) outside safe in-memory testing.
+  - Fail-closed database restore protection requiring target identity, driver, database name, and live connection verification.
+  - See [AGENTS.md](AGENTS.md) for full safety rules and architectural specifications.
+
