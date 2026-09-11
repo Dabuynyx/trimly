@@ -4,6 +4,8 @@ namespace Tests\Feature;
 
 use App\Models\AuditLog;
 use App\Models\PlatformBackup;
+use App\Models\Service;
+use App\Models\Tenant;
 use App\Models\User;
 use App\Services\BackupService;
 use Database\Seeders\DatabaseSeeder;
@@ -363,5 +365,93 @@ class PlatformBackupTest extends TestCase
         $response->assertOk();
         $response->assertDontSee($root->password);
         $response->assertDontSee('vault_secret');
+    }
+
+    public function test_backup_restore_data_integrity_end_to_end_in_disposable_environment(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+        $root = $this->signInAsRoot();
+
+        $tenant = Tenant::query()->firstOrFail();
+        $originalTenantName = $tenant->name;
+
+        $newService = Service::create([
+            'tenant_id' => $tenant->id,
+            'name' => 'Signature Precision Beard Trim',
+            'duration_minutes' => 30,
+            'price_cents' => 3500,
+            'status' => 'active',
+        ]);
+
+        $service = app(BackupService::class);
+        $backup = $service->createBackup('database_dump', $root);
+
+        // 1. Verify archive exists, is valid gzip, and checksum is verified
+        $this->assertTrue($backup->existsInStorage());
+        $this->assertGreaterThan(0, $backup->size_bytes);
+        $this->assertTrue($backup->verifyChecksum());
+
+        $archivePath = Storage::disk('local')->path($backup->file_path);
+        $gz = gzopen($archivePath, 'rb');
+        $this->assertNotFalse($gz);
+        $uncompressedContent = '';
+        while (! gzeof($gz)) {
+            $uncompressedContent .= gzread($gz, 4096);
+        }
+        gzclose($gz);
+        $this->assertNotEmpty($uncompressedContent);
+        $this->assertStringContainsString('Signature Precision Beard Trim', $uncompressedContent);
+
+        // 2. Mutate the database
+        $tenant->update(['name' => 'MUTATED TENANT NAME FOR TEST']);
+        $newService->delete();
+
+        User::create([
+            'name' => 'Intruder Rogue User',
+            'email' => 'rogue@unauthorized.test',
+            'password' => Hash::make('fake'),
+            'role' => 'staff',
+            'is_active' => true,
+            'tenant_id' => $tenant->id,
+        ]);
+
+        $this->assertEquals('MUTATED TENANT NAME FOR TEST', Tenant::find($tenant->id)->name);
+        $this->assertNull(Service::find($newService->id));
+        $this->assertNotNull(User::where('email', 'rogue@unauthorized.test')->first());
+
+        // 3. Restore the backup using the restore engine
+        $service->restoreArchiveToDatabase($archivePath, 'sqlite');
+
+        // 4. Verify exact data restoration and match
+        $restoredTenant = Tenant::find($tenant->id);
+        $this->assertNotNull($restoredTenant);
+        $this->assertEquals($originalTenantName, $restoredTenant->name);
+
+        $restoredService = Service::find($newService->id);
+        $this->assertNotNull($restoredService);
+        $this->assertEquals('Signature Precision Beard Trim', $restoredService->name);
+        $this->assertEquals(3500, $restoredService->price_cents);
+
+        $this->assertNull(User::where('email', 'rogue@unauthorized.test')->first());
+    }
+
+    public function test_pre_restore_safety_snapshot_generation_and_metadata(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+        $root = $this->signInAsRoot();
+
+        $service = app(BackupService::class);
+        $safetySnapshot = $service->createBackup(
+            'safety_snapshot',
+            $root,
+            'Pre-restore test safety snapshot'
+        );
+
+        $this->assertNotNull($safetySnapshot);
+        $this->assertEquals('safety_snapshot', $safetySnapshot->type);
+        $this->assertEquals('completed', $safetySnapshot->status);
+        $this->assertEquals('Pre-restore test safety snapshot', $safetySnapshot->metadata['notes'] ?? null);
+        $this->assertTrue($safetySnapshot->existsInStorage());
+        $this->assertTrue($safetySnapshot->verifyChecksum());
     }
 }

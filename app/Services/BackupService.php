@@ -320,13 +320,7 @@ class BackupService
             $connection = config('database.default');
             $driver = config("database.connections.{$connection}.driver", 'pgsql');
 
-            if ($driver === 'pgsql') {
-                $this->restorePostgres($fullPath);
-            } elseif ($driver === 'sqlite') {
-                $this->restoreSqlite($fullPath);
-            } else {
-                $this->restoreGenericPdo($fullPath);
-            }
+            $this->restoreArchiveToDatabase($fullPath, $driver);
 
             $backup->update([
                 'last_restored_at' => Carbon::now(),
@@ -614,6 +608,23 @@ class BackupService
 
         // Fallback: Dump tables through PDO if binary failed or unavailable
         return $this->dumpGenericPdo($destinationFile);
+    }
+
+    /**
+     * Restore database from archive file to target connection.
+     */
+    public function restoreArchiveToDatabase(string $sourceArchive, ?string $driver = null): void
+    {
+        $connection = config('database.default');
+        $driver = $driver ?? config("database.connections.{$connection}.driver", 'pgsql');
+
+        if ($driver === 'pgsql') {
+            $this->restorePostgres($sourceArchive);
+        } elseif ($driver === 'sqlite') {
+            $this->restoreSqlite($sourceArchive);
+        } else {
+            $this->restoreGenericPdo($sourceArchive);
+        }
     }
 
     /**
