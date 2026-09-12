@@ -76,6 +76,14 @@
                 </button>
             </form>
 
+            @if ($allowRegistration ?? \App\Services\RegistrationService::isRegistrationAllowed())
+                <div class="auth-register-prompt">
+                    <a href="{{ route('register') }}" class="auth-register-link">
+                        New to Trimly? <strong>Create your workspace</strong>
+                    </a>
+                </div>
+            @endif
+
             <div class="auth-footer">
                 Trimly workspace · Secure access
             </div>

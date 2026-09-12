@@ -15,9 +15,20 @@ use App\Http\Controllers\AuthController;
 use App\Http\Controllers\BranchController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\Platform\AuditLogController as PlatformAuditLogController;
+use App\Http\Controllers\Platform\BackupController;
 use App\Http\Controllers\Platform\ClientController;
+use App\Http\Controllers\Platform\CredentialVaultController;
 use App\Http\Controllers\Platform\DashboardController as PlatformDashboardController;
 use App\Http\Controllers\Platform\FeatureController;
+use App\Http\Controllers\Platform\LiveStatusController;
+use App\Http\Controllers\Platform\MaintenanceController;
+use App\Http\Controllers\Platform\NotificationController as PlatformNotificationController;
+use App\Http\Controllers\Platform\PlatformSettingsController;
+use App\Http\Controllers\Platform\RootAccountController;
+use App\Http\Controllers\Platform\SecurityCenterController;
+use App\Http\Controllers\Platform\SystemHealthController;
+use App\Http\Controllers\PublicBookingController;
+use App\Http\Controllers\RegistrationController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -31,18 +42,24 @@ Route::middleware('auth')->group(function () {
 Route::middleware('guest')->group(function () {
     Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
     Route::post('/login', [AuthController::class, 'login']);
+    Route::get('/login/2fa', [AuthController::class, 'showTwoFactorChallenge'])->name('2fa.challenge');
+    Route::post('/login/2fa', [AuthController::class, 'verifyTwoFactorChallenge'])->name('2fa.verify');
+    Route::post('/login/2fa/cancel', [AuthController::class, 'cancelTwoFactorChallenge'])->name('2fa.cancel');
+
+    Route::get('/register', [RegistrationController::class, 'create'])->name('register');
+    Route::post('/register', [RegistrationController::class, 'store'])->middleware('throttle:10,1');
 });
 
 Route::prefix('booking/{tenant:slug}')->name('booking.')->group(function () {
-    Route::get('/', [App\Http\Controllers\PublicBookingController::class, 'index'])->name('index');
-    Route::post('/service', [App\Http\Controllers\PublicBookingController::class, 'storeService'])->name('select-service');
-    Route::get('/staff', [App\Http\Controllers\PublicBookingController::class, 'selectStaff'])->name('select-staff');
-    Route::post('/staff', [App\Http\Controllers\PublicBookingController::class, 'storeStaff'])->name('store-staff');
-    Route::get('/datetime', [App\Http\Controllers\PublicBookingController::class, 'selectDateTime'])->name('datetime');
-    Route::post('/datetime', [App\Http\Controllers\PublicBookingController::class, 'storeDateTime'])->name('store-datetime');
-    Route::get('/details', [App\Http\Controllers\PublicBookingController::class, 'details'])->name('details');
-    Route::post('/details', [App\Http\Controllers\PublicBookingController::class, 'storeDetails'])->name('store-details');
-    Route::get('/confirmation/{appointment}', [App\Http\Controllers\PublicBookingController::class, 'confirmation'])->name('confirmation');
+    Route::get('/', [PublicBookingController::class, 'index'])->name('index');
+    Route::post('/service', [PublicBookingController::class, 'storeService'])->name('select-service');
+    Route::get('/staff', [PublicBookingController::class, 'selectStaff'])->name('select-staff');
+    Route::post('/staff', [PublicBookingController::class, 'storeStaff'])->name('store-staff');
+    Route::get('/datetime', [PublicBookingController::class, 'selectDateTime'])->name('datetime');
+    Route::post('/datetime', [PublicBookingController::class, 'storeDateTime'])->name('store-datetime');
+    Route::get('/details', [PublicBookingController::class, 'details'])->name('details');
+    Route::post('/details', [PublicBookingController::class, 'storeDetails'])->name('store-details');
+    Route::get('/confirmation/{appointment}', [PublicBookingController::class, 'confirmation'])->name('confirmation');
 });
 
 Route::prefix('trimly-root')->name('platform.')->middleware(['auth', 'platform.admin'])->group(function () {
@@ -51,10 +68,85 @@ Route::prefix('trimly-root')->name('platform.')->middleware(['auth', 'platform.a
     Route::post('clients/{tenant}/activate', [ClientController::class, 'activate'])->name('clients.activate');
     Route::post('clients/{tenant}/deactivate', [ClientController::class, 'deactivate'])->name('clients.deactivate');
     Route::post('clients/{tenant}/suspend', [ClientController::class, 'suspend'])->name('clients.suspend');
+    // ROOT Features
     Route::get('features', [FeatureController::class, 'index'])->name('features.index');
+    Route::get('features/{feature}', [FeatureController::class, 'show'])->name('features.show');
+    Route::post('features/{feature}/toggle-default', [FeatureController::class, 'toggleDefault'])->name('features.toggle-default');
+    Route::post('features/{feature}/tenants/{tenant}/toggle', [FeatureController::class, 'toggleTenant'])->name('features.toggle-tenant');
     Route::put('features/{tenant}', [FeatureController::class, 'update'])->name('features.update');
+
+    // Platform-wide Live Status
+    Route::get('live-status', [LiveStatusController::class, 'index'])->name('live-status');
+    Route::get('dashboard/live', [PlatformDashboardController::class, 'live'])->name('dashboard.live');
+
+    // ROOT Maintenance
+    Route::get('maintenance', [MaintenanceController::class, 'index'])->name('maintenance.index');
+    Route::get('maintenance/live', [MaintenanceController::class, 'live'])->name('maintenance.live');
+    Route::post('maintenance/enable', [MaintenanceController::class, 'enable'])->name('maintenance.enable');
+    Route::post('maintenance/disable', [MaintenanceController::class, 'disable'])->name('maintenance.disable');
+    Route::post('maintenance/cancel', [MaintenanceController::class, 'cancel'])->name('maintenance.cancel');
+    Route::post('maintenance/extend', [MaintenanceController::class, 'extend'])->name('maintenance.extend');
+    Route::post('maintenance/scope', [MaintenanceController::class, 'toggleScope'])->name('maintenance.scope');
+
+    // ROOT Notification Center
+    Route::get('notifications', [PlatformNotificationController::class, 'index'])->name('notifications.index');
+    Route::get('notifications/live', [PlatformNotificationController::class, 'live'])->name('notifications.live');
+    Route::post('notifications/{notification}/read', [PlatformNotificationController::class, 'markRead'])->name('notifications.read');
+    Route::post('notifications/read-all', [PlatformNotificationController::class, 'markAllRead'])->name('notifications.read-all');
+    Route::post('notifications/{notification}/dismiss', [PlatformNotificationController::class, 'dismiss'])->name('notifications.dismiss');
+    Route::post('notifications/dismiss-all', [PlatformNotificationController::class, 'dismissAll'])->name('notifications.dismiss-all');
+
+    // System Settings
+    Route::get('settings', [PlatformSettingsController::class, 'index'])->name('settings.index');
+    Route::post('settings/appearance', [PlatformSettingsController::class, 'updateAppearance'])->name('settings.appearance');
+    Route::post('settings/general', [PlatformSettingsController::class, 'updateSettings'])->name('settings.update');
+
+    // Backward compatibility for legacy settings endpoints
+    Route::post('features/appearance', [PlatformSettingsController::class, 'updateAppearance'])->name('features.appearance');
+    Route::post('features/settings', [PlatformSettingsController::class, 'updateSettings'])->name('features.settings');
     Route::get('audit', [PlatformAuditLogController::class, 'index'])->name('audit.index');
+    Route::get('audit/live', [PlatformAuditLogController::class, 'live'])->name('audit.live');
+    Route::get('audit/{auditLog}', [PlatformAuditLogController::class, 'show'])->name('audit.show');
+    Route::get('security', [SecurityCenterController::class, 'index'])->name('security.index');
+    Route::get('security/live', [SecurityCenterController::class, 'live'])->name('security.live');
+    Route::get('security/{auditLog}', [SecurityCenterController::class, 'show'])->name('security.show');
+    Route::get('health', [SystemHealthController::class, 'index'])->name('health.index');
+    Route::get('health/live', [SystemHealthController::class, 'live'])->name('health.live');
+    Route::post('health/refresh', [SystemHealthController::class, 'refresh'])->name('health.refresh');
+    Route::get('vault', [CredentialVaultController::class, 'index'])->name('vault.index');
+    Route::get('vault/{user}', [CredentialVaultController::class, 'show'])->name('vault.show');
+    Route::post('vault/{user}/reveal', [CredentialVaultController::class, 'reveal'])->name('vault.reveal');
+    Route::post('vault/{user}/reset-password', [CredentialVaultController::class, 'resetPassword'])->name('vault.reset-password');
+    Route::post('vault/{user}/freeze', [CredentialVaultController::class, 'freeze'])->name('vault.freeze');
+    Route::post('vault/{user}/unfreeze', [CredentialVaultController::class, 'unfreeze'])->name('vault.unfreeze');
+    Route::delete('vault/{user}', [CredentialVaultController::class, 'destroy'])->name('vault.destroy');
+
+    // ROOT Backups & Recovery
+    Route::get('backups', [BackupController::class, 'index'])->name('backups.index');
+    Route::post('backups', [BackupController::class, 'store'])->name('backups.store');
+    Route::get('backups/{backup}/download', [BackupController::class, 'download'])->name('backups.download');
+    Route::post('backups/{backup}/restore', [BackupController::class, 'restore'])->name('backups.restore');
+    Route::delete('backups/{backup}', [BackupController::class, 'destroy'])->name('backups.destroy');
+    Route::post('backups/settings', [BackupController::class, 'updateSettings'])->name('backups.settings');
+
+    // ROOT Account & Security
+    Route::get('account', [RootAccountController::class, 'index'])->name('account.index');
+    Route::put('account/profile', [RootAccountController::class, 'updateProfile'])->name('account.profile');
+    Route::post('account/avatar', [RootAccountController::class, 'uploadAvatar'])->name('account.avatar.upload');
+    Route::delete('account/avatar', [RootAccountController::class, 'removeAvatar'])->name('account.avatar.remove');
+    Route::put('account/email', [RootAccountController::class, 'updateEmail'])->name('account.email');
+    Route::put('account/password', [RootAccountController::class, 'updatePassword'])->name('account.password');
+    Route::post('account/2fa/setup', [RootAccountController::class, 'setupTwoFactor'])->name('account.2fa.setup');
+    Route::post('account/2fa/cancel', [RootAccountController::class, 'cancelSetupTwoFactor'])->name('account.2fa.cancel');
+    Route::post('account/2fa/enable', [RootAccountController::class, 'enableTwoFactor'])->name('account.2fa.enable');
+    Route::post('account/2fa/disable', [RootAccountController::class, 'disableTwoFactor'])->name('account.2fa.disable');
+    Route::post('account/2fa/recovery-codes', [RootAccountController::class, 'regenerateRecoveryCodes'])->name('account.2fa.recovery-codes');
+    Route::post('account/2fa/recovery-codes/view', [RootAccountController::class, 'viewRecoveryCodes'])->name('account.2fa.recovery-codes.view');
+    Route::post('account/sessions/{session}/revoke', [RootAccountController::class, 'revokeSession'])->name('account.sessions.revoke');
+    Route::post('account/sessions/revoke-others', [RootAccountController::class, 'revokeOtherSessions'])->name('account.sessions.revoke-others');
 });
+
+Route::middleware('auth')->get('/maintenance-check', [LiveStatusController::class, 'check'])->name('maintenance.check');
 
 Route::middleware(['auth', 'tenant.user'])->group(function () {
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
@@ -96,6 +188,10 @@ Route::middleware(['auth', 'tenant.user'])->group(function () {
     Route::get('/audit', [AuditLogController::class, 'index'])
         ->middleware('can:viewAny,App\Models\AuditLog')
         ->name('audit.index');
+
+    Route::get('/audit/{auditLog}', [AuditLogController::class, 'show'])
+        ->middleware('can:view,auditLog')
+        ->name('audit.show');
 
     Route::get('/settings', [SettingController::class, 'index'])->name('settings.index');
     Route::post('/settings', [SettingController::class, 'update'])->name('settings.update');
