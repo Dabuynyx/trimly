@@ -49,6 +49,10 @@ class TrimlyRedirectIfAuthenticated
             return route('platform.dashboard');
         }
 
+        if ($user && $user->role === 'customer' && $user->tenant) {
+            return route('customer.dashboard', $user->tenant->slug);
+        }
+
         foreach (['dashboard', 'home'] as $uri) {
             if (Route::has($uri)) {
                 return route($uri);

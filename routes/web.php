@@ -27,6 +27,7 @@ use App\Http\Controllers\Platform\PlatformSettingsController;
 use App\Http\Controllers\Platform\RootAccountController;
 use App\Http\Controllers\Platform\SecurityCenterController;
 use App\Http\Controllers\Platform\SystemHealthController;
+use App\Http\Controllers\CustomerPortalController;
 use App\Http\Controllers\PublicBookingController;
 use App\Http\Controllers\PublicWebsiteController;
 use App\Http\Controllers\RegistrationController;
@@ -61,6 +62,35 @@ Route::prefix('booking/{tenant:slug}')->name('booking.')->group(function () {
     Route::get('/details', [PublicBookingController::class, 'details'])->name('details');
     Route::post('/details', [PublicBookingController::class, 'storeDetails'])->name('store-details');
     Route::get('/confirmation/{appointment}', [PublicBookingController::class, 'confirmation'])->name('confirmation');
+
+    // Guest Self-Service & Lookup
+    Route::get('/lookup', [PublicBookingController::class, 'lookup'])->name('lookup');
+    Route::post('/lookup', [PublicBookingController::class, 'findAppointment'])->name('lookup.find');
+    Route::get('/manage/{reference}', [PublicBookingController::class, 'manage'])->name('manage');
+    Route::post('/manage/{reference}/cancel', [PublicBookingController::class, 'cancelGuestAppointment'])->name('manage.cancel');
+    Route::get('/manage/{reference}/reschedule', [PublicBookingController::class, 'showGuestReschedule'])->name('manage.reschedule');
+    Route::post('/manage/{reference}/reschedule', [PublicBookingController::class, 'guestReschedule'])->name('manage.reschedule.submit');
+    Route::get('/calendar/{reference}', [PublicBookingController::class, 'downloadCalendar'])->name('calendar');
+});
+
+// Dedicated Customer Portal Routes
+Route::prefix('portal/{tenant:slug}')->name('customer.')->group(function () {
+    Route::get('/login', [CustomerPortalController::class, 'showLogin'])->name('login');
+    Route::post('/login', [CustomerPortalController::class, 'login'])->middleware('throttle:6,1')->name('login.submit');
+    Route::get('/register', [CustomerPortalController::class, 'showRegister'])->name('register');
+    Route::post('/register', [CustomerPortalController::class, 'register'])->middleware('throttle:6,1')->name('register.submit');
+    Route::post('/logout', [CustomerPortalController::class, 'logout'])->name('logout');
+
+    Route::middleware(['auth', 'customer.user'])->group(function () {
+        Route::get('/', [CustomerPortalController::class, 'dashboard'])->name('home');
+        Route::get('/dashboard', [CustomerPortalController::class, 'dashboard'])->name('dashboard');
+        Route::get('/appointments/{reference}', [CustomerPortalController::class, 'showAppointment'])->name('appointments.show');
+        Route::post('/appointments/{reference}/cancel', [CustomerPortalController::class, 'cancelAppointment'])->name('appointments.cancel');
+        Route::get('/appointments/{reference}/reschedule', [CustomerPortalController::class, 'showReschedule'])->name('appointments.reschedule');
+        Route::post('/appointments/{reference}/reschedule', [CustomerPortalController::class, 'reschedule'])->name('appointments.reschedule.submit');
+        Route::get('/profile', [CustomerPortalController::class, 'profile'])->name('profile');
+        Route::put('/profile', [CustomerPortalController::class, 'updateProfile'])->name('profile.update');
+    });
 });
 
 Route::prefix('trimly-root')->name('platform.')->middleware(['auth', 'platform.admin'])->group(function () {

@@ -12,10 +12,15 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->web(append: [
+            \App\Http\Middleware\CheckMaintenanceMode::class,
+        ]);
+
         $middleware->alias([
             'feature' => \App\Http\Middleware\FeatureEnabled::class,
             'platform.admin' => \App\Http\Middleware\EnsurePlatformAdmin::class,
             'tenant.user' => \App\Http\Middleware\EnsureTenantUser::class,
+            'customer.user' => \App\Http\Middleware\EnsureCustomerUser::class,
             'guest' => \App\Http\Middleware\TrimlyRedirectIfAuthenticated::class,
         ]);
     })

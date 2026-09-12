@@ -18,6 +18,8 @@
     $socialTw = $settings->get('social_twitter', '');
     $logoUrl = $settings->get('logo_url', '');
     $faviconUrl = $settings->get('favicon_url', '');
+    $currentUser = auth()->user();
+    $isCustomer = $currentUser && $currentUser->role === 'customer' && (int) $currentUser->tenant_id === (int) $tenant->id;
 @endphp
 <html lang="en">
 <head>
@@ -52,13 +54,15 @@
         .brand-logo { font-size: 20px; font-weight: 800; letter-spacing: -0.5px; display: flex; align-items: center; gap: 10px; color: var(--text); }
         .logo-mark { width: 36px; height: 36px; border-radius: 10px; background: var(--primary); color: white; display: grid; place-items: center; font-weight: 800; font-size: 16px; }
         .logo-img { max-height: 36px; max-width: 140px; object-fit: contain; }
-        .nav-links { display: flex; align-items: center; gap: 28px; list-style: none; }
+        .nav-links { display: flex; align-items: center; gap: 24px; list-style: none; }
         .nav-links a { font-size: 14px; font-weight: 500; color: var(--muted); transition: color 0.15s; }
         .nav-links a:hover { color: var(--text); }
         
         .btn { display: inline-flex; align-items: center; justify-content: center; padding: 10px 22px; border-radius: 10px; font-size: 14px; font-weight: 600; cursor: pointer; transition: all 0.15s; border: none; }
         .btn-primary { background: var(--primary); color: white; }
         .btn-primary:hover { background: var(--primary-dark); transform: translateY(-1px); box-shadow: 0 4px 12px rgba(0,0,0,0.12); }
+        .btn-secondary { background: #f3f4f6; color: #374151; }
+        .btn-secondary:hover { background: #e5e7eb; }
         
         /* Hero Section */
         .hero { padding: 90px 0 80px; background: radial-gradient(circle at top right, var(--accent), transparent 50%), var(--bg); text-align: center; }
@@ -66,7 +70,7 @@
         .hero-badge { display: inline-block; padding: 6px 14px; background: var(--accent); color: var(--primary-dark); border-radius: 20px; font-size: 12px; font-weight: 700; margin-bottom: 20px; text-transform: uppercase; letter-spacing: 0.5px; }
         .hero h1 { font-size: 48px; font-weight: 800; letter-spacing: -1.5px; line-height: 1.15; margin-bottom: 20px; color: var(--text); }
         .hero p { font-size: 18px; color: var(--muted); margin-bottom: 32px; line-height: 1.6; }
-        .hero-actions { display: flex; align-items: center; justify-content: center; gap: 14px; }
+        .hero-actions { display: flex; align-items: center; justify-content: center; gap: 14px; flex-wrap: wrap; }
         
         /* Services Section */
         .section { padding: 80px 0; }
@@ -83,6 +87,11 @@
         .service-meta { display: flex; align-items: center; justify-content: space-between; border-top: 1px solid var(--border); padding-top: 14px; margin-top: auto; }
         .service-duration { font-size: 12px; color: var(--muted); font-weight: 500; }
         .service-price { font-size: 17px; font-weight: 800; color: var(--primary); }
+
+        /* Team Grid */
+        .team-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 20px; }
+        .team-card { background: var(--surface-card); border: 1px solid var(--border); border-radius: var(--radius); padding: 20px; text-align: center; }
+        .team-avatar { width: 56px; height: 56px; border-radius: 50%; background: var(--accent); color: var(--primary-dark); font-weight: 800; font-size: 20px; display: grid; place-items: center; margin: 0 auto 12px; }
         
         /* About & Information */
         .info-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 48px; align-items: start; }
@@ -111,7 +120,7 @@
 <body>
     <header class="site-header">
         <div class="container nav-wrapper">
-            <a href="#" class="brand-logo">
+            <a href="{{ route('tenant.website', $tenant->slug) }}" class="brand-logo">
                 @if($logoUrl)
                     <img src="{{ $logoUrl }}" alt="{{ $brandName }}" class="logo-img">
                 @else
@@ -124,15 +133,26 @@
                 @if($services->isNotEmpty())
                     <li><a href="#services">Services</a></li>
                 @endif
-                @if($aboutText)
+                @if(!empty($staff) && $staff->isNotEmpty())
+                    <li><a href="#team">Our Team</a></li>
+                @endif
+                @if($aboutText || $description)
                     <li><a href="#about">About</a></li>
                 @endif
-                <li><a href="#hours">Hours & Location</a></li>
+                <li><a href="#hours">Hours &amp; Locations</a></li>
+                <li><a href="{{ route('booking.lookup', $tenant->slug) }}">Find Booking</a></li>
+                @if($isCustomer)
+                    <li><a href="{{ route('customer.dashboard', $tenant->slug) }}" style="color:var(--primary);font-weight:700">My Account</a></li>
+                @else
+                    <li><a href="{{ route('customer.login', $tenant->slug) }}">Client Sign In</a></li>
+                @endif
             </ul>
 
-            @if($hasBooking && $showBookingButton)
-                <a href="{{ route('booking.index', $tenant->slug) }}" class="btn btn-primary">Book Now</a>
-            @endif
+            <div style="display:flex;align-items:center;gap:10px">
+                @if($hasBooking && $showBookingButton)
+                    <a href="{{ route('booking.index', $tenant->slug) }}" class="btn btn-primary">Book Now</a>
+                @endif
+            </div>
         </div>
     </header>
 
@@ -141,11 +161,12 @@
             <span class="hero-badge">Welcome</span>
             <h1>{{ $heroTitle }}</h1>
             <p>{{ $heroSubtitle }}</p>
-            @if($hasBooking && $showBookingButton)
-                <div class="hero-actions">
-                    <a href="{{ route('booking.index', $tenant->slug) }}" class="btn btn-primary" style="padding: 14px 32px; font-size: 16px;">Book an Appointment</a>
-                </div>
-            @endif
+            <div class="hero-actions">
+                @if($hasBooking && $showBookingButton)
+                    <a href="{{ route('booking.index', $tenant->slug) }}" class="btn btn-primary" style="padding: 14px 32px; font-size: 16px;">Book an Appointment &rarr;</a>
+                @endif
+                <a href="{{ route('booking.lookup', $tenant->slug) }}" class="btn btn-secondary" style="padding: 14px 24px; font-size: 16px;">Find My Booking</a>
+            </div>
         </div>
     </section>
 
@@ -176,14 +197,35 @@
                 
                 @if($hasBooking && $showBookingButton)
                     <div style="text-align:center; margin-top: 40px;">
-                        <a href="{{ route('booking.index', $tenant->slug) }}" class="btn btn-primary">View All & Book Online</a>
+                        <a href="{{ route('booking.index', $tenant->slug) }}" class="btn btn-primary">View All &amp; Book Online</a>
                     </div>
                 @endif
             </div>
         </section>
     @endif
 
-    <section class="section" id="about">
+    @if(!empty($staff) && $staff->isNotEmpty())
+        <section class="section" id="team">
+            <div class="container">
+                <div class="section-header">
+                    <h2>Meet Our Barbers &amp; Stylists</h2>
+                    <p>Skilled professionals dedicated to master craftsmanship and personal care.</p>
+                </div>
+
+                <div class="team-grid">
+                    @foreach($staff as $member)
+                        <div class="team-card">
+                            <div class="team-avatar">{{ substr($member->name, 0, 1) }}</div>
+                            <strong style="display:block;font-size:15px;color:var(--text)">{{ $member->name }}</strong>
+                            <span style="font-size:12px;color:var(--muted)">{{ $member->roleLabel() }}</span>
+                        </div>
+                    @endforeach
+                </div>
+            </div>
+        </section>
+    @endif
+
+    <section class="section {{ (!empty($staff) && $staff->isNotEmpty()) ? 'section-alt' : '' }}" id="about">
         <div class="container">
             <div class="info-grid">
                 <div class="about-box">
@@ -217,17 +259,17 @@
                         <h3 style="font-size: 18px; font-weight: 700; margin-bottom: 16px;">Business Hours</h3>
                         @if($businessHours->isNotEmpty())
                             @php
-                                $daysMap = [0 => 'Sunday', 1 => 'Monday', 2 => 'Tuesday', 3 => 'Wednesday', 4 => 'Thursday', 5 => 'Friday', 6 => 'Saturday'];
+                                $daysMap = [0 => 'Sunday', 1 => 'Monday', 2 => 'Tuesday', 3 => 'Wednesday', 4 => 'Thursday', 5 => 'Friday', 6 => 'Saturday', 'sunday' => 'Sunday', 'monday' => 'Monday', 'tuesday' => 'Tuesday', 'wednesday' => 'Wednesday', 'thursday' => 'Thursday', 'friday' => 'Friday', 'saturday' => 'Saturday'];
                             @endphp
                             <table class="hours-table">
                                 @foreach($businessHours as $hour)
                                     <tr>
-                                        <td class="day">{{ $daysMap[$hour->day_of_week] ?? 'Day ' . $hour->day_of_week }}</td>
+                                        <td class="day">{{ $daysMap[strtolower((string) $hour->day_of_week)] ?? ucfirst((string) $hour->day_of_week) }}</td>
                                         <td class="time">
                                             @if($hour->is_closed)
                                                 <span style="color: #ef4444; font-weight: 600;">Closed</span>
                                             @else
-                                                {{ substr($hour->open_time, 0, 5) }} – {{ substr($hour->close_time, 0, 5) }}
+                                                {{ is_object($hour->open_time) ? $hour->open_time->format('H:i') : substr($hour->open_time, 0, 5) }} &ndash; {{ is_object($hour->close_time) ? $hour->close_time->format('H:i') : substr($hour->close_time, 0, 5) }}
                                             @endif
                                         </td>
                                     </tr>
@@ -247,6 +289,9 @@
                                     @if($b->address)
                                         <span style="font-size: 13px; color: var(--muted);">{{ $b->address }}</span>
                                     @endif
+                                    @if($b->phone)
+                                        <span style="font-size: 12px; color: var(--muted); display:block;">{{ $b->phone }}</span>
+                                    @endif
                                 </div>
                             @endforeach
                         </div>
@@ -260,6 +305,11 @@
         <div class="container footer-wrapper">
             <div>
                 <p>&copy; {{ date('Y') }} {{ $brandName }}. Powered by Trimly.</p>
+                <div style="margin-top:8px;font-size:12px;display:flex;gap:16px">
+                    <a href="{{ route('booking.index', $tenant->slug) }}">Book Online</a>
+                    <a href="{{ route('booking.lookup', $tenant->slug) }}">Find Booking</a>
+                    <a href="{{ route('customer.login', $tenant->slug) }}">Client Portal</a>
+                </div>
             </div>
 
             @if($socialFb || $socialInsta || $socialTw)

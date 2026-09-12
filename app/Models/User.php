@@ -53,6 +53,11 @@ class User extends Authenticatable
         return $this->hasMany(Appointment::class, 'staff_id');
     }
 
+    public function customer(): \Illuminate\Database\Eloquent\Relations\HasOne
+    {
+        return $this->hasOne(Customer::class);
+    }
+
     protected ?array $memoizedFeatures = null;
 
     public function hasFeature(string $feature): bool
@@ -79,6 +84,7 @@ class User extends Authenticatable
             'root' => 'Trimly Root',
             'manager' => tenant_setting('manager_label', 'Manager'),
             'staff' => 'Staff',
+            'customer' => 'Customer',
             default => ucfirst($this->role),
         };
     }

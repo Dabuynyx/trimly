@@ -4,64 +4,127 @@ namespace App\Http\Controllers;
 
 use App\Models\Appointment;
 use App\Models\Branch;
-use App\Models\BusinessHour;
 use App\Models\Customer;
 use App\Models\Service;
-use App\Models\StaffAvailability;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Services\BookingAvailabilityService;
+use App\Services\NotificationService;
+use App\Services\ReservedSlugService;
+use App\Traits\Auditable;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\View\View;
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
+use Illuminate\View\View;
 
 class PublicBookingController extends Controller
 {
+    use Auditable;
+
+    public function __construct(
+        protected BookingAvailabilityService $availabilityService
+    ) {}
+
     public function resolveTenant(string $slug): Tenant
     {
-        $tenant = Tenant::where('slug', $slug)
+        if (ReservedSlugService::isReserved($slug)) {
+            abort(404);
+        }
+
+        $tenant = Tenant::query()
+            ->where(function ($q) use ($slug) {
+                $q->where('slug', $slug)
+                  ->orWhere('domain', $slug);
+            })
+            ->where('status', 'active')
             ->where('is_active', true)
             ->firstOrFail();
 
         if (! $tenant->hasFeature('online_booking')) {
-            abort(404);
+            abort(404, 'Online booking is not enabled for this barbershop.');
         }
+
+        $tenant->load('websiteSettings');
 
         return $tenant;
     }
 
+    /**
+     * Step 1: Select Service
+     */
     public function index(Request $request, string $slug): View
     {
         $tenant = $this->resolveTenant($slug);
 
-        $services = Service::query()
+        $branches = Branch::query()
             ->where('tenant_id', $tenant->id)
-            ->where('status', 'active')
-            ->with('branch')
+            ->where('is_active', true)
             ->get();
 
-        return view('booking.index', compact('tenant', 'services'));
+        $selectedBranchId = $request->get('branch_id', $request->session()->get('booking.branch_id'));
+
+        $servicesQuery = Service::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('status', 'active')
+            ->with('branch');
+
+        if ($selectedBranchId) {
+            $servicesQuery->where(function ($q) use ($selectedBranchId) {
+                $q->where('branch_id', $selectedBranchId)
+                  ->orWhereNull('branch_id');
+            });
+        }
+
+        $services = $servicesQuery->get();
+
+        return view('booking.index', compact('tenant', 'services', 'branches', 'selectedBranchId'));
     }
 
+    /**
+     * Store Selected Service
+     */
     public function storeService(Request $request, string $slug): RedirectResponse
     {
         $tenant = $this->resolveTenant($slug);
 
         $validated = $request->validate([
-            'service_id' => ['required', 'exists:services,id'],
+            'service_id' => ['required', 'integer'],
+            'branch_id' => ['nullable', 'integer'],
         ]);
 
-        $service = Service::where('tenant_id', $tenant->id)
+        $service = Service::query()
+            ->where('tenant_id', $tenant->id)
             ->where('id', $validated['service_id'])
+            ->where('status', 'active')
             ->firstOrFail();
 
         $request->session()->put('booking.service_id', $service->id);
 
+        if (! empty($validated['branch_id'])) {
+            $branch = Branch::query()
+                ->where('tenant_id', $tenant->id)
+                ->where('id', $validated['branch_id'])
+                ->where('is_active', true)
+                ->first();
+            if ($branch) {
+                $request->session()->put('booking.branch_id', $branch->id);
+            }
+        } elseif ($service->branch_id) {
+            $request->session()->put('booking.branch_id', $service->branch_id);
+        }
+
         return redirect()->route('booking.select-staff', $slug);
     }
 
-    public function selectStaff(Request $request, string $slug): View
+    /**
+     * Step 2: Select Staff & Branch
+     */
+    public function selectStaff(Request $request, string $slug): View|RedirectResponse
     {
         $tenant = $this->resolveTenant($slug);
 
@@ -70,46 +133,71 @@ class PublicBookingController extends Controller
             return redirect()->route('booking.index', $slug);
         }
 
-        $service = Service::where('tenant_id', $tenant->id)
+        $service = Service::query()
+            ->where('tenant_id', $tenant->id)
             ->where('id', $serviceId)
+            ->where('status', 'active')
             ->firstOrFail();
-
-        $branchId = $request->session()->get('booking.branch_id');
 
         $branches = Branch::query()
             ->where('tenant_id', $tenant->id)
             ->where('is_active', true)
             ->get();
 
-        if ($branchId) {
-            $branches = $branches->filter(fn ($b) => (string) $b->id === (string) $branchId)->values();
-        }
+        $branchId = $request->session()->get('booking.branch_id', $branches->first()?->id);
 
+        // Filter staff by active status and optional branch assignment
         $staff = User::query()
             ->where('tenant_id', $tenant->id)
             ->where('is_active', true)
-            ->where('role', '!=', 'manager')
+            ->whereIn('role', ['staff', 'manager'])
+            ->when($branchId, function ($q, $bId) {
+                $q->where(function ($sub) use ($bId) {
+                    $sub->where('branch_id', $bId)
+                        ->orWhereNull('branch_id');
+                });
+            })
             ->get();
 
         return view('booking.staff', compact('tenant', 'service', 'branches', 'branchId', 'staff'));
     }
 
+    /**
+     * Store Selected Staff & Branch
+     */
     public function storeStaff(Request $request, string $slug): RedirectResponse
     {
         $tenant = $this->resolveTenant($slug);
 
         $validated = $request->validate([
-            'branch_id' => ['required', 'exists:branches,id'],
-            'staff_id' => ['nullable', 'exists:users,id'],
+            'branch_id' => ['required', 'integer'],
+            'staff_id' => ['nullable', 'integer'],
         ]);
 
-        $request->session()->put('booking.branch_id', $validated['branch_id']);
-        $request->session()->put('booking.staff_id', $validated['staff_id']);
+        $branch = Branch::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('id', $validated['branch_id'])
+            ->where('is_active', true)
+            ->firstOrFail();
+
+        if (! empty($validated['staff_id'])) {
+            User::query()
+                ->where('tenant_id', $tenant->id)
+                ->where('id', $validated['staff_id'])
+                ->where('is_active', true)
+                ->firstOrFail();
+        }
+
+        $request->session()->put('booking.branch_id', $branch->id);
+        $request->session()->put('booking.staff_id', $validated['staff_id'] ?? null);
 
         return redirect()->route('booking.datetime', $slug);
     }
 
-    public function selectDateTime(Request $request, string $slug): View
+    /**
+     * Step 3: Select Date & Time
+     */
+    public function selectDateTime(Request $request, string $slug): View|RedirectResponse
     {
         $tenant = $this->resolveTenant($slug);
 
@@ -121,68 +209,42 @@ class PublicBookingController extends Controller
             return redirect()->route('booking.index', $slug);
         }
 
-        $service = Service::where('tenant_id', $tenant->id)->where('id', $serviceId)->firstOrFail();
-        $branch = Branch::where('tenant_id', $tenant->id)->where('id', $branchId)->firstOrFail();
-
-        $date = $request->get('date', Carbon::today()->addDay()->toDateString());
-
-        $dayOfWeek = strtolower(Carbon::parse($date)->format('l'));
-
-        $businessHour = BusinessHour::query()
+        $service = Service::query()
             ->where('tenant_id', $tenant->id)
-            ->where('branch_id', $branchId)
-            ->where('day_of_week', $dayOfWeek)
-            ->first();
+            ->where('id', $serviceId)
+            ->where('status', 'active')
+            ->firstOrFail();
 
-        $staffList = $staffId ? User::whereIn('id', [$staffId])->get() : User::where('tenant_id', $tenant->id)->where('is_active', true)->where('role', '!=', 'manager')->get();
+        $branch = Branch::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('id', $branchId)
+            ->where('is_active', true)
+            ->firstOrFail();
 
-        $availableSlots = [];
-        if ($businessHour && ! $businessHour->is_closed && $businessHour->open_time && $businessHour->close_time) {
-            $open = Carbon::createFromFormat('H:i', $businessHour->open_time->format('H:i'));
-            $close = Carbon::createFromFormat('H:i', $businessHour->close_time->format('H:i'));
-            $duration = (int) $service->duration_minutes;
+        $dates = $this->availabilityService->getAvailableDates(14);
+        $selectedDate = $request->get('date', $dates[0]['value'] ?? Carbon::today()->toDateString());
 
-            $current = $open->copy();
-            while ($current->copy()->addMinutes($duration) <= $close) {
-                $slotStart = $current->format('H:i');
-                $slotEnd = $current->copy()->addMinutes($duration)->format('H:i');
-                $availableSlots[] = ['start' => $slotStart, 'end' => $slotEnd];
-                $current->addMinutes(30);
-            }
+        // Validate selected date is within allowed range and not in past
+        if (Carbon::parse($selectedDate)->isBefore(Carbon::today())) {
+            $selectedDate = Carbon::today()->toDateString();
         }
 
-        $bookedSlots = Appointment::query()
-            ->where('tenant_id', $tenant->id)
-            ->where('branch_id', $branchId)
-            ->where('date', $date)
-            ->whereIn('status', ['pending', 'confirmed'])
-            ->get(['start_time', 'end_time', 'staff_id']);
+        $availableSlots = $this->availabilityService->getAvailableSlots(
+            $tenant,
+            $branch,
+            $service,
+            $staffId,
+            $selectedDate
+        );
 
-        $availableSlots = collect($availableSlots)->filter(function ($slot) use ($bookedSlots, $staffList) {
-            foreach ($staffList as $staff) {
-                $conflict = $bookedSlots->first(function ($booking) use ($staff, $slot) {
-                    return (int) $booking->staff_id === (int) $staff->id
-                        && $booking->start_time < $slot['end']
-                        && $booking->end_time > $slot['start'];
-                });
+        $selectedStaff = $staffId ? User::find($staffId) : null;
 
-                if (! $conflict) {
-                    return true;
-                }
-            }
-
-            return false;
-        })->values()->all();
-
-        $dates = [];
-        for ($i = 1; $i <= 14; $i++) {
-            $d = Carbon::today()->addDays($i);
-            $dates[] = ['value' => $d->toDateString(), 'label' => $d->format('D, M j')];
-        }
-
-        return view('booking.datetime', compact('tenant', 'service', 'branch', 'date', 'dates', 'availableSlots'));
+        return view('booking.datetime', compact('tenant', 'service', 'branch', 'selectedStaff', 'selectedDate', 'dates', 'availableSlots'));
     }
 
+    /**
+     * Store Selected Date & Time
+     */
     public function storeDateTime(Request $request, string $slug): RedirectResponse
     {
         $tenant = $this->resolveTenant($slug);
@@ -193,6 +255,13 @@ class PublicBookingController extends Controller
             'end_time' => ['required', 'date_format:H:i', 'after:start_time'],
         ]);
 
+        // Prevent booking a time in the past for today
+        if ($validated['date'] === Carbon::today()->toDateString()) {
+            if ($validated['start_time'] <= Carbon::now()->format('H:i')) {
+                return back()->withErrors(['start_time' => 'The selected time has already passed. Please select an upcoming time slot.']);
+            }
+        }
+
         $request->session()->put('booking.date', $validated['date']);
         $request->session()->put('booking.start_time', $validated['start_time']);
         $request->session()->put('booking.end_time', $validated['end_time']);
@@ -200,7 +269,10 @@ class PublicBookingController extends Controller
         return redirect()->route('booking.details', $slug);
     }
 
-    public function details(Request $request, string $slug): View
+    /**
+     * Step 4: Customer Details & Confirmation Review
+     */
+    public function details(Request $request, string $slug): View|RedirectResponse
     {
         $tenant = $this->resolveTenant($slug);
 
@@ -215,13 +287,33 @@ class PublicBookingController extends Controller
             return redirect()->route('booking.index', $slug);
         }
 
-        $service = Service::where('tenant_id', $tenant->id)->where('id', $serviceId)->firstOrFail();
-        $branch = Branch::where('tenant_id', $tenant->id)->where('id', $branchId)->firstOrFail();
-        $staff = $staffId ? User::where('id', $staffId)->first() : null;
+        $service = Service::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('id', $serviceId)
+            ->where('status', 'active')
+            ->firstOrFail();
 
-        return view('booking.details', compact('tenant', 'service', 'branch', 'staff', 'date', 'startTime', 'endTime'));
+        $branch = Branch::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('id', $branchId)
+            ->where('is_active', true)
+            ->firstOrFail();
+
+        $staff = $staffId ? User::find($staffId) : null;
+
+        // If customer is already authenticated, pass their info
+        $currentUser = Auth::user();
+        $prefillCustomer = null;
+        if ($currentUser && $currentUser->role === 'customer' && (int) $currentUser->tenant_id === (int) $tenant->id) {
+            $prefillCustomer = $currentUser->customer;
+        }
+
+        return view('booking.details', compact('tenant', 'service', 'branch', 'staff', 'date', 'startTime', 'endTime', 'currentUser', 'prefillCustomer'));
     }
 
+    /**
+     * Final Submission: Confirm & Create Appointment
+     */
     public function storeDetails(Request $request, string $slug): RedirectResponse
     {
         $tenant = $this->resolveTenant($slug);
@@ -231,6 +323,8 @@ class PublicBookingController extends Controller
             'customer_email' => ['nullable', 'email', 'max:255'],
             'customer_phone' => ['required', 'string', 'max:50'],
             'notes' => ['nullable', 'string', 'max:2000'],
+            'create_account' => ['nullable', 'boolean'],
+            'password' => ['nullable', 'required_if:create_account,1', 'string', 'min:8'],
         ]);
 
         $serviceId = $request->session()->get('booking.service_id');
@@ -241,52 +335,505 @@ class PublicBookingController extends Controller
         $endTime = $request->session()->get('booking.end_time');
 
         if (! $serviceId || ! $branchId || ! $date || ! $startTime || ! $endTime) {
-            return redirect()->route('booking.index', $slug);
+            return redirect()->route('booking.index', $slug)->with('error', 'Booking session expired. Please start over.');
         }
 
-        $customer = Customer::updateOrCreate(
-            [
-                'tenant_id' => $tenant->id,
-                'phone' => $validated['customer_phone'],
-            ],
-            [
-                'branch_id' => $branchId,
-                'name' => $validated['customer_name'],
-                'email' => $validated['customer_email'] ?? null,
-                'notes' => $validated['notes'] ?? null,
-                'status' => 'active',
-            ]
-        );
+        $service = Service::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('id', $serviceId)
+            ->where('status', 'active')
+            ->firstOrFail();
 
-        $appointment = Appointment::create([
+        $branch = Branch::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('id', $branchId)
+            ->where('is_active', true)
+            ->firstOrFail();
+
+        // Prevent booking past time
+        if ($date === Carbon::today()->toDateString() && $startTime <= Carbon::now()->format('H:i')) {
+            return redirect()->route('booking.datetime', $slug)
+                ->withErrors(['start_time' => 'The selected slot is in the past. Please choose an upcoming time.']);
+        }
+
+        try {
+            $appointment = DB::transaction(function () use ($tenant, $branch, $service, $staffId, $date, $startTime, $endTime, $validated, $request) {
+                // 1. Resolve or allocate staff member
+                $assignedStaffId = $staffId;
+
+                if (! $assignedStaffId) {
+                    // Automatically find an available staff member who is free
+                    $staffQuery = User::query()
+                        ->where('tenant_id', $tenant->id)
+                        ->where('is_active', true)
+                        ->whereIn('role', ['staff', 'manager'])
+                        ->where(function ($q) use ($branch) {
+                            $q->where('branch_id', $branch->id)
+                              ->orWhereNull('branch_id');
+                        });
+
+                    $availableStaff = null;
+                    foreach ($staffQuery->get() as $candidate) {
+                        $conflict = Appointment::query()
+                            ->where('tenant_id', $tenant->id)
+                            ->where('staff_id', $candidate->id)
+                            ->where('date', $date)
+                            ->whereIn('status', ['pending', 'confirmed'])
+                            ->where(function ($q) use ($startTime, $endTime) {
+                                $q->where('start_time', '<', $endTime)
+                                  ->where('end_time', '>', $startTime);
+                            })
+                            ->lockForUpdate()
+                            ->exists();
+
+                        if (! $conflict) {
+                            $availableStaff = $candidate;
+                            break;
+                        }
+                    }
+
+                    if (! $availableStaff) {
+                        throw new \RuntimeException('No staff members are available for this slot. Please select another time.');
+                    }
+
+                    $assignedStaffId = $availableStaff->id;
+                } else {
+                    // Check conflicts for selected staff with concurrency lock
+                    $conflict = Appointment::query()
+                        ->where('tenant_id', $tenant->id)
+                        ->where('staff_id', $assignedStaffId)
+                        ->where('date', $date)
+                        ->whereIn('status', ['pending', 'confirmed'])
+                        ->where(function ($q) use ($startTime, $endTime) {
+                            $q->where('start_time', '<', $endTime)
+                              ->where('end_time', '>', $startTime);
+                        })
+                        ->lockForUpdate()
+                        ->exists();
+
+                    if ($conflict) {
+                        throw new \RuntimeException('This time slot was just booked by another customer. Please select another available time.');
+                    }
+                }
+
+                // 2. Customer record handling
+                $currentUser = Auth::user();
+                $customerUserId = null;
+
+                if ($currentUser && $currentUser->role === 'customer' && (int) $currentUser->tenant_id === (int) $tenant->id) {
+                    $customerUserId = $currentUser->id;
+                } elseif (! empty($validated['create_account']) && ! empty($validated['customer_email']) && ! empty($validated['password'])) {
+                    // Create customer account if email doesn't already exist for this tenant
+                    $existing = User::where('tenant_id', $tenant->id)->where('email', $validated['customer_email'])->first();
+                    if (! $existing) {
+                        $newUser = User::create([
+                            'tenant_id' => $tenant->id,
+                            'name' => $validated['customer_name'],
+                            'email' => $validated['customer_email'],
+                            'password' => Hash::make($validated['password']),
+                            'role' => 'customer',
+                            'is_active' => true,
+                        ]);
+                        $customerUserId = $newUser->id;
+                        Auth::login($newUser);
+                    }
+                }
+
+                $customer = Customer::query()
+                    ->where('tenant_id', $tenant->id)
+                    ->where(function ($q) use ($validated) {
+                        $q->where('phone', $validated['customer_phone']);
+                        if (! empty($validated['customer_email'])) {
+                            $q->orWhere('email', $validated['customer_email']);
+                        }
+                    })
+                    ->first();
+
+                if ($customer) {
+                    $customer->update([
+                        'branch_id' => $branch->id,
+                        'name' => $validated['customer_name'],
+                        'email' => $validated['customer_email'] ?? $customer->email,
+                        'phone' => $validated['customer_phone'],
+                        'user_id' => $customerUserId ?? $customer->user_id,
+                        'status' => 'active',
+                    ]);
+                } else {
+                    $customer = Customer::create([
+                        'tenant_id' => $tenant->id,
+                        'branch_id' => $branch->id,
+                        'user_id' => $customerUserId,
+                        'name' => $validated['customer_name'],
+                        'email' => $validated['customer_email'] ?? null,
+                        'phone' => $validated['customer_phone'],
+                        'status' => 'active',
+                    ]);
+                }
+
+                // 3. Create Appointment
+                $appointment = Appointment::create([
+                    'tenant_id' => $tenant->id,
+                    'branch_id' => $branch->id,
+                    'customer_id' => $customer->id,
+                    'staff_id' => $assignedStaffId,
+                    'service_id' => $service->id,
+                    'date' => $date,
+                    'start_time' => $startTime,
+                    'end_time' => $endTime,
+                    'status' => 'pending',
+                    'price_cents' => $service->price_cents,
+                    'notes' => $validated['notes'] ?? null,
+                    'created_by' => $customerUserId,
+                ]);
+
+                return $appointment;
+            });
+        } catch (\RuntimeException $e) {
+            return redirect()->route('booking.datetime', $slug)
+                ->withErrors(['start_time' => $e->getMessage()]);
+        }
+
+        $this->logAudit('appointment_booked_online', $appointment, [
             'tenant_id' => $tenant->id,
-            'branch_id' => $branchId,
-            'customer_id' => $customer->id,
-            'staff_id' => $staffId,
-            'service_id' => $serviceId,
-            'date' => $date,
-            'start_time' => $startTime,
-            'end_time' => $endTime,
-            'status' => 'pending',
-            'notes' => $validated['notes'] ?? null,
-            'created_by' => null,
+            'booking_reference' => $appointment->booking_reference,
+            'customer_name' => $validated['customer_name'],
+        ], 'appointment_management');
+
+        // Send platform/tenant notification safely
+        try {
+            NotificationService::notifyTenant(
+                $tenant->id,
+                'New Booking Received',
+                "New booking {$appointment->booking_reference} for {$service->name} on " . Carbon::parse($appointment->date)->format('M j, Y') . " at {$appointment->start_time}.",
+                'appointment',
+                route('appointments.index')
+            );
+        } catch (\Throwable $e) {
+            // Notification failures do not disrupt the customer booking
+        }
+
+        // Store secure token in session to allow immediate confirmation view
+        $request->session()->put('booking.last_confirmed_ref', $appointment->booking_reference);
+        $request->session()->put('booking.last_confirmed_token', $appointment->token);
+
+        // Clear wizard session data
+        $request->session()->forget(['booking.service_id', 'booking.branch_id', 'booking.staff_id', 'booking.date', 'booking.start_time', 'booking.end_time']);
+
+        return redirect()->route('booking.confirmation', [
+            'tenant' => $slug,
+            'appointment' => $appointment->booking_reference,
+            'token' => $appointment->token,
         ]);
-
-        $request->session()->forget('booking');
-
-        return redirect()->route('booking.confirmation', [$slug, $appointment->id]);
     }
 
-    public function confirmation(string $slug, Appointment $appointment): View
+    /**
+     * Confirmation Page (IDOR-safe using booking reference and token/session)
+     */
+    public function confirmation(Request $request, string $slug, string $appointment): View
     {
         $tenant = $this->resolveTenant($slug);
 
-        if ((int) $appointment->tenant_id !== (int) $tenant->id) {
-            abort(404);
+        $apt = Appointment::query()
+            ->where('tenant_id', $tenant->id)
+            ->where(function ($q) use ($appointment) {
+                $q->where('booking_reference', $appointment);
+                if (is_numeric($appointment)) {
+                    $q->orWhere('id', (int) $appointment);
+                }
+            })
+            ->with(['customer', 'service', 'staff', 'branch'])
+            ->firstOrFail();
+
+        // IDOR Protection: verify token or active session or ownership
+        $token = $request->query('token');
+        $sessionToken = $request->session()->get('booking.last_confirmed_token');
+        $currentUser = Auth::user();
+
+        $isAuthorized = false;
+        if (! empty($token) && hash_equals((string) $apt->token, (string) $token)) {
+            $isAuthorized = true;
+        } elseif ($sessionToken && hash_equals((string) $apt->token, (string) $sessionToken)) {
+            $isAuthorized = true;
+        } elseif ($currentUser && (int) $currentUser->tenant_id === (int) $tenant->id) {
+            if ($currentUser->role === 'customer' && (int) $apt->customer_id === (int) $currentUser->customer?->id) {
+                $isAuthorized = true;
+            } elseif (in_array($currentUser->role, ['manager', 'staff'], true)) {
+                $isAuthorized = true;
+            }
         }
 
-        $appointment->load('customer', 'service', 'staff', 'branch');
+        if (! $isAuthorized) {
+            abort(403, 'Unauthorized booking reference access. Please use your confirmation link or look up your booking with your phone number.');
+        }
 
-        return view('booking.confirmation', compact('tenant', 'appointment'));
+        return view('booking.confirmation', [
+            'tenant' => $tenant,
+            'appointment' => $apt,
+            'token' => $apt->token,
+        ]);
+    }
+
+    /**
+     * Guest Appointment Lookup Page
+     */
+    public function lookup(Request $request, string $slug): View
+    {
+        $tenant = $this->resolveTenant($slug);
+
+        return view('booking.lookup', compact('tenant'));
+    }
+
+    /**
+     * Process Guest Appointment Lookup
+     */
+    public function findAppointment(Request $request, string $slug): RedirectResponse
+    {
+        $tenant = $this->resolveTenant($slug);
+
+        $validated = $request->validate([
+            'booking_reference' => ['required', 'string', 'max:50'],
+            'phone' => ['required', 'string', 'max:50'],
+        ]);
+
+        $reference = trim($validated['booking_reference']);
+        $phone = trim($validated['phone']);
+
+        $appointment = Appointment::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('booking_reference', $reference)
+            ->whereHas('customer', function ($q) use ($phone) {
+                $q->where('phone', $phone);
+            })
+            ->first();
+
+        if (! $appointment) {
+            return back()
+                ->withErrors(['booking_reference' => 'No appointment found matching that booking reference and phone number.'])
+                ->withInput();
+        }
+
+        return redirect()->route('booking.manage', [
+            'tenant' => $slug,
+            'reference' => $appointment->booking_reference,
+            'token' => $appointment->token,
+        ]);
+    }
+
+    /**
+     * Guest Manage Appointment View
+     */
+    public function manage(Request $request, string $slug, string $reference): View
+    {
+        $tenant = $this->resolveTenant($slug);
+
+        $appointment = Appointment::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('booking_reference', $reference)
+            ->with(['customer', 'service', 'staff', 'branch'])
+            ->firstOrFail();
+
+        $token = $request->query('token', $request->session()->get('booking.manage_' . $reference));
+        if (! $token || ! hash_equals((string) $appointment->token, (string) $token)) {
+            abort(403, 'Unauthorized management access. Please check your link or look up your appointment.');
+        }
+
+        $request->session()->put('booking.manage_' . $reference, $token);
+
+        return view('booking.manage', compact('tenant', 'appointment', 'token'));
+    }
+
+    /**
+     * Guest Cancel Appointment
+     */
+    public function cancelGuestAppointment(Request $request, string $slug, string $reference): RedirectResponse
+    {
+        $tenant = $this->resolveTenant($slug);
+
+        $appointment = Appointment::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('booking_reference', $reference)
+            ->firstOrFail();
+
+        $token = $request->input('token', $request->session()->get('booking.manage_' . $reference));
+        if (! $token || ! hash_equals((string) $appointment->token, (string) $token)) {
+            abort(403, 'Unauthorized cancellation access.');
+        }
+
+        if (! $appointment->isCancellable()) {
+            return back()->with('error', 'This appointment cannot be cancelled because it is in the past or has already concluded.');
+        }
+
+        $appointment->update([
+            'status' => 'cancelled',
+            'notes' => trim(($appointment->notes ? $appointment->notes . "\n" : '') . 'Cancelled by guest on ' . now()->toDateTimeString()),
+        ]);
+
+        $this->logAudit('guest_cancelled_appointment', $appointment, [
+            'tenant_id' => $tenant->id,
+            'booking_reference' => $appointment->booking_reference,
+        ], 'appointment_management');
+
+        try {
+            NotificationService::notifyTenant(
+                $tenant->id,
+                'Appointment Cancelled by Customer',
+                "Appointment {$appointment->booking_reference} has been cancelled by the customer.",
+                'appointment',
+                route('appointments.index')
+            );
+        } catch (\Throwable $e) {
+            // Safe notification ignore
+        }
+
+        return redirect()->route('booking.manage', ['tenant' => $slug, 'reference' => $reference, 'token' => $token])
+            ->with('success', 'Your appointment has been cancelled successfully.');
+    }
+
+    /**
+     * Guest Reschedule View
+     */
+    public function showGuestReschedule(Request $request, string $slug, string $reference): View|RedirectResponse
+    {
+        $tenant = $this->resolveTenant($slug);
+
+        $appointment = Appointment::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('booking_reference', $reference)
+            ->with(['service', 'branch', 'staff'])
+            ->firstOrFail();
+
+        $token = $request->query('token', $request->session()->get('booking.manage_' . $reference));
+        if (! $token || ! hash_equals((string) $appointment->token, (string) $token)) {
+            abort(403, 'Unauthorized rescheduling access.');
+        }
+
+        if (! $appointment->isReschedulable()) {
+            return redirect()->route('booking.manage', ['tenant' => $slug, 'reference' => $reference, 'token' => $token])
+                ->with('error', 'This appointment cannot be rescheduled.');
+        }
+
+        $dates = $this->availabilityService->getAvailableDates(14);
+        $selectedDate = $request->get('date', $dates[0]['value'] ?? Carbon::today()->toDateString());
+        $availableSlots = $this->availabilityService->getAvailableSlots(
+            $tenant,
+            $appointment->branch,
+            $appointment->service,
+            $appointment->staff_id,
+            $selectedDate
+        );
+
+        return view('booking.reschedule', compact('tenant', 'appointment', 'token', 'dates', 'selectedDate', 'availableSlots'));
+    }
+
+    /**
+     * Submit Guest Reschedule
+     */
+    public function guestReschedule(Request $request, string $slug, string $reference): RedirectResponse
+    {
+        $tenant = $this->resolveTenant($slug);
+
+        $appointment = Appointment::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('booking_reference', $reference)
+            ->with(['service', 'branch', 'staff'])
+            ->firstOrFail();
+
+        $token = $request->input('token', $request->session()->get('booking.manage_' . $reference));
+        if (! $token || ! hash_equals((string) $appointment->token, (string) $token)) {
+            abort(403, 'Unauthorized rescheduling access.');
+        }
+
+        if (! $appointment->isReschedulable()) {
+            return redirect()->route('booking.manage', ['tenant' => $slug, 'reference' => $reference, 'token' => $token])
+                ->with('error', 'This appointment cannot be rescheduled.');
+        }
+
+        $validated = $request->validate([
+            'date' => ['required', 'date', 'after_or_equal:today'],
+            'start_time' => ['required', 'date_format:H:i'],
+        ]);
+
+        $newDate = $validated['date'];
+        $newStart = $validated['start_time'];
+        $duration = (int) $appointment->service->duration_minutes;
+        $newEnd = Carbon::createFromFormat('H:i', $newStart)->addMinutes($duration)->format('H:i');
+
+        if ($newDate === Carbon::today()->toDateString() && $newStart <= Carbon::now()->format('H:i')) {
+            return back()->with('error', 'Selected time has already passed. Please choose a future time slot.');
+        }
+
+        try {
+            DB::transaction(function () use ($tenant, $appointment, $newDate, $newStart, $newEnd) {
+                $conflict = Appointment::query()
+                    ->where('tenant_id', $tenant->id)
+                    ->where('staff_id', $appointment->staff_id)
+                    ->where('date', $newDate)
+                    ->where('id', '!=', $appointment->id)
+                    ->whereIn('status', ['pending', 'confirmed'])
+                    ->where(function ($q) use ($newStart, $newEnd) {
+                        $q->where('start_time', '<', $newEnd)
+                          ->where('end_time', '>', $newStart);
+                    })
+                    ->lockForUpdate()
+                    ->exists();
+
+                if ($conflict) {
+                    throw new \RuntimeException('The selected slot is no longer available. Please select another slot.');
+                }
+
+                $oldDate = $appointment->date;
+                $oldTime = $appointment->start_time;
+
+                $appointment->update([
+                    'date' => $newDate,
+                    'start_time' => $newStart,
+                    'end_time' => $newEnd,
+                    'status' => 'pending',
+                ]);
+
+                $this->logAudit('guest_rescheduled_appointment', $appointment, [
+                    'tenant_id' => $tenant->id,
+                    'booking_reference' => $appointment->booking_reference,
+                    'from' => ['date' => $oldDate, 'start_time' => $oldTime],
+                    'to' => ['date' => $newDate, 'start_time' => $newStart],
+                ], 'appointment_management');
+            });
+        } catch (\RuntimeException $e) {
+            return back()->with('error', $e->getMessage());
+        }
+
+        return redirect()->route('booking.manage', ['tenant' => $slug, 'reference' => $reference, 'token' => $token])
+            ->with('success', 'Your appointment has been rescheduled successfully.');
+    }
+
+    /**
+     * Generate iCalendar (.ics) format file for customer calendar import
+     */
+    public function downloadCalendar(Request $request, string $slug, string $reference): Response
+    {
+        $tenant = $this->resolveTenant($slug);
+
+        $appointment = Appointment::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('booking_reference', $reference)
+            ->with(['service', 'branch', 'staff'])
+            ->firstOrFail();
+
+        $dateFormatted = Carbon::parse($appointment->date)->format('Ymd');
+        $startFormatted = str_replace(':', '', substr(is_object($appointment->start_time) ? $appointment->start_time->format('H:i:s') : (string) $appointment->start_time, 0, 5)) . '00';
+        $endFormatted = str_replace(':', '', substr(is_object($appointment->end_time) ? $appointment->end_time->format('H:i:s') : (string) $appointment->end_time, 0, 5)) . '00';
+
+        $dtStart = "{$dateFormatted}T{$startFormatted}";
+        $dtEnd = "{$dateFormatted}T{$endFormatted}";
+        $summary = "{$appointment->service->name} at {$tenant->name}";
+        $description = "Barbershop: {$tenant->name}\\nService: {$appointment->service->name}\\nStaff: " . ($appointment->staff?->name ?? 'Staff') . "\\nReference: {$appointment->booking_reference}";
+        $location = $appointment->branch ? ($appointment->branch->name . ', ' . ($appointment->branch->address ?? '')) : $tenant->name;
+
+        $ics = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Trimly//Booking System//EN\r\nBEGIN:VEVENT\r\nUID:{$appointment->booking_reference}@trimly.app\r\nDTSTAMP:" . gmdate('Ymd\THis\Z') . "\r\nDTSTART:{$dtStart}\r\nDTEND:{$dtEnd}\r\nSUMMARY:{$summary}\r\nDESCRIPTION:{$description}\r\nLOCATION:{$location}\r\nSTATUS:CONFIRMED\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+
+        return response($ics, 200, [
+            'Content-Type' => 'text/calendar; charset=utf-8',
+            'Content-Disposition' => 'attachment; filename="appointment-' . $appointment->booking_reference . '.ics"',
+        ]);
     }
 }

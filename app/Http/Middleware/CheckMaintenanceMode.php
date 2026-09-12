@@ -29,8 +29,8 @@ class CheckMaintenanceMode
             return $next($request);
         }
 
-        // 2. CONTROLLABLE: Public Booking
-        if ($request->is('booking') || $request->is('booking/*')) {
+        // 2. CONTROLLABLE: Public Booking & Customer Portal
+        if ($request->is('booking') || $request->is('booking/*') || $request->is('portal') || $request->is('portal/*')) {
             if (! $maintenanceService->isPublicBookingAccessible()) {
                 if ($request->expectsJson()) {
                     return response()->json([

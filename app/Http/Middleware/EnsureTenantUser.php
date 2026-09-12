@@ -17,8 +17,12 @@ class EnsureTenantUser
             return redirect()->route('platform.dashboard');
         }
 
-        if (! $user || $user->tenant_id === null) {
-            abort(403, 'You must belong to a tenant workspace to access this area.');
+        if (! $user || $user->tenant_id === null || ! $user->is_active) {
+            abort(403, 'Your account is inactive or frozen.');
+        }
+
+        if ($user->role === 'customer') {
+            abort(403, 'Customers cannot access administration workspaces.');
         }
 
         $tenant = \App\Models\Tenant::find($user->tenant_id);

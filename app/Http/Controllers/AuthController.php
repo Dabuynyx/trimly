@@ -72,6 +72,18 @@ class AuthController extends Controller
             return redirect()->route('platform.dashboard');
         }
 
+        if ($user->role === 'customer') {
+            if ($user->tenant && $user->tenant->status === 'active' && $user->tenant->is_active) {
+                return redirect()->route('customer.dashboard', $user->tenant->slug);
+            }
+
+            Auth::logout();
+            $request->session()->invalidate();
+            $request->session()->regenerateToken();
+
+            return back()->withErrors(['email' => 'Your barbershop workspace is not active. Please contact support.']);
+        }
+
         if ($user->tenant && $user->tenant->status !== 'active') {
             Auth::logout();
             $request->session()->invalidate();

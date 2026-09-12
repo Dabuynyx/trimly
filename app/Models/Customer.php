@@ -7,9 +7,10 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
-#[Fillable(['tenant_id', 'branch_id', 'name', 'email', 'phone', 'notes', 'status'])]
+#[Fillable(['tenant_id', 'branch_id', 'user_id', 'name', 'email', 'phone', 'notes', 'status'])]
 #[Casts(['status' => \App\Enums\CustomerStatus::class])]
 class Customer extends Model
 {
@@ -29,8 +30,13 @@ class Customer extends Model
         return $this->belongsTo(Branch::class);
     }
 
-    public function appointments(): BelongsTo
+    public function user(): BelongsTo
     {
-        return $this->belongsTo(Appointment::class);
+        return $this->belongsTo(User::class);
+    }
+
+    public function appointments(): HasMany
+    {
+        return $this->hasMany(Appointment::class);
     }
 }
