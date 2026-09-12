@@ -3,6 +3,7 @@
 namespace App\Http\Requests;
 
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class ServiceUpdateRequest extends FormRequest
 {
@@ -19,7 +20,7 @@ class ServiceUpdateRequest extends FormRequest
             'duration_minutes' => ['required', 'integer', 'min:1', 'max:480'],
             'price_cents' => ['required', 'integer', 'min:0'],
             'status' => ['required', 'string', 'in:active,inactive'],
-            'branch_id' => ['nullable', 'exists:branches,id'],
+            'branch_id' => ['nullable', Rule::exists('branches', 'id')->where('tenant_id', auth()->user()?->tenant_id)],
         ];
     }
 }

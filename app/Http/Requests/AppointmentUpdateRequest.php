@@ -6,6 +6,7 @@ use App\Models\Appointment;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\Validator;
 
 class AppointmentUpdateRequest extends FormRequest
@@ -17,11 +18,13 @@ class AppointmentUpdateRequest extends FormRequest
 
     public function rules(): array
     {
+        $tenantId = auth()->user()?->tenant_id;
+
         return [
-            'branch_id' => ['required', 'exists:branches,id'],
-            'customer_id' => ['required', 'exists:customers,id'],
-            'staff_id' => ['required', 'exists:users,id'],
-            'service_id' => ['required', 'exists:services,id'],
+            'branch_id' => ['required', Rule::exists('branches', 'id')->where('tenant_id', $tenantId)],
+            'customer_id' => ['required', Rule::exists('customers', 'id')->where('tenant_id', $tenantId)],
+            'staff_id' => ['required', Rule::exists('users', 'id')->where('tenant_id', $tenantId)],
+            'service_id' => ['required', Rule::exists('services', 'id')->where('tenant_id', $tenantId)],
             'date' => ['required', 'date', 'after_or_equal:today'],
             'start_time' => ['required', 'date_format:H:i'],
             'end_time' => ['required', 'date_format:H:i', 'after:start_time'],

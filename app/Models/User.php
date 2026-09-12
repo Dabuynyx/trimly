@@ -14,16 +14,25 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 
-#[Fillable(['name', 'email', 'password', 'tenant_id', 'branch_id', 'role', 'is_active'])]
-#[Hidden(['password', 'remember_token'])]
+use Illuminate\Support\Facades\Storage;
+
+#[Fillable(['name', 'email', 'avatar_path', 'password', 'vault_secret', 'password_changed_at', 'credential_type', 'two_factor_secret', 'two_factor_recovery_codes', 'two_factor_confirmed_at', 'last_login_at', 'last_login_ip', 'tenant_id', 'branch_id', 'role', 'is_active'])]
+#[Hidden(['password', 'remember_token', 'vault_secret', 'two_factor_secret', 'two_factor_recovery_codes'])]
 class User extends Authenticatable
 {
     /** @use HasFactory<UserFactory> */
     use HasFactory, Notifiable, SoftDeletes;
 
+    protected $appends = [
+        'avatar_url',
+    ];
+
     protected $casts = [
         'email_verified_at' => 'datetime',
         'password' => 'hashed',
+        'password_changed_at' => 'datetime',
+        'two_factor_confirmed_at' => 'datetime',
+        'last_login_at' => 'datetime',
         'tenant_id' => 'integer',
         'branch_id' => 'integer',
         'is_active' => 'boolean',
@@ -44,17 +53,24 @@ class User extends Authenticatable
         return $this->hasMany(Appointment::class, 'staff_id');
     }
 
+    protected ?array $memoizedFeatures = null;
+
     public function hasFeature(string $feature): bool
     {
         if (! $this->tenant_id) {
             return false;
         }
 
-        return TenantFeature::query()
-            ->where('tenant_id', $this->tenant_id)
-            ->where('feature', $feature)
-            ->where('enabled', true)
-            ->exists();
+        if ($this->memoizedFeatures === null) {
+            $this->memoizedFeatures = TenantFeature::query()
+                ->where('tenant_id', $this->tenant_id)
+                ->where('enabled', true)
+                ->pluck('feature')
+                ->flip()
+                ->all();
+        }
+
+        return isset($this->memoizedFeatures[$feature]);
     }
 
     public function roleLabel(): string
@@ -65,5 +81,19 @@ class User extends Authenticatable
             'staff' => 'Staff',
             default => ucfirst($this->role),
         };
+    }
+
+    public function getAvatarUrlAttribute(): ?string
+    {
+        if (! empty($this->avatar_path)) {
+            return Storage::disk('public')->url($this->avatar_path);
+        }
+
+        return null;
+    }
+
+    public function hasTwoFactorEnabled(): bool
+    {
+        return ! empty($this->two_factor_secret) && $this->two_factor_confirmed_at !== null;
     }
 }

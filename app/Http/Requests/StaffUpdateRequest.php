@@ -3,6 +3,7 @@
 namespace App\Http\Requests;
 
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class StaffUpdateRequest extends FormRequest
 {
@@ -18,7 +19,7 @@ class StaffUpdateRequest extends FormRequest
             'email' => ['required', 'email', 'max:255', 'unique:users,email,' . $this->route('staff')?->id],
             'password' => ['nullable', 'string', 'min:8', 'confirmed'],
             'role' => ['required', 'string', 'in:manager,staff'],
-            'branch_id' => ['nullable', 'exists:branches,id'],
+            'branch_id' => ['nullable', Rule::exists('branches', 'id')->where('tenant_id', auth()->user()?->tenant_id)],
             'is_active' => ['required', 'boolean'],
         ];
     }

@@ -53,7 +53,15 @@ class PlatformTenantManagementTest extends TestCase
 
         $response->assertOk();
         $response->assertSee($tenant->name);
+        $response->assertSee('Business Information');
+        $response->assertSee('Primary Branch');
+        $response->assertSee('Manager Account');
+        $response->assertSee('Branding');
+        $response->assertSee('Enabled Features');
+        $response->assertSee('client-header-banner');
+        $response->assertSee('color-swatch-badge');
     }
+
 
     public function test_root_can_edit_client(): void
     {
@@ -568,5 +576,73 @@ class PlatformTenantManagementTest extends TestCase
 
         $this->post("/trimly-root/clients/{$tenant->id}/deactivate")->assertRedirect();
         $this->assertDatabaseHas('tenants', ['id' => $tenant->id, 'status' => 'inactive', 'is_active' => false]);
+    }
+
+    public function test_root_can_provision_client_with_custom_domain(): void
+    {
+        $this->signInAsRoot();
+
+        $response = $this->post('/trimly-root/clients', [
+            'name' => 'Custom Domain Salon',
+            'slug' => 'custom-domain-salon',
+            'domain' => 'saloncustom.com',
+            'manager_name' => 'Jane Manager',
+            'manager_email' => 'jane@saloncustom.test',
+            'manager_password' => 'Password123!',
+            'manager_password_confirmation' => 'Password123!',
+            'branch_name' => 'Main Salon',
+            'features' => ['branches', 'customers', 'services', 'appointments'],
+        ]);
+
+        $response->assertRedirect();
+        $this->assertDatabaseHas('tenants', [
+            'slug' => 'custom-domain-salon',
+            'domain' => 'saloncustom.com',
+        ]);
+    }
+
+    public function test_root_can_update_client_custom_domain(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+
+        $tenant = Tenant::first();
+        $this->signInAsRoot();
+
+        $response = $this->put("/trimly-root/clients/{$tenant->id}", [
+            'name' => $tenant->name,
+            'status' => 'active',
+            'timezone' => 'Asia/Amman',
+            'domain' => 'updated-domain.com',
+        ]);
+
+        $response->assertRedirect();
+        $this->assertDatabaseHas('tenants', [
+            'id' => $tenant->id,
+            'domain' => 'updated-domain.com',
+        ]);
+    }
+
+    public function test_duplicate_custom_domain_is_rejected(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+
+        $tenantA = Tenant::first();
+        $tenantA->update(['domain' => 'taken-domain.com']);
+
+        $tenantB = Tenant::factory()->create([
+            'slug' => 'other-tenant',
+            'domain' => null,
+        ]);
+
+        $this->signInAsRoot();
+
+        $response = $this->put("/trimly-root/clients/{$tenantB->id}", [
+            'name' => $tenantB->name,
+            'status' => 'active',
+            'timezone' => 'Asia/Amman',
+            'domain' => 'taken-domain.com',
+        ]);
+
+        $response->assertSessionHasErrors(['domain']);
     }
 }

@@ -42,7 +42,7 @@ class RegistrationController extends Controller
             'password' => ['required', 'string', 'min:8', 'confirmed'],
             'business_name' => ['required_without:workspace_name', 'nullable', 'string', 'max:255'],
             'workspace_name' => ['required_without:business_name', 'nullable', 'string', 'max:255'],
-            'slug' => ['nullable', 'string', 'max:255', 'alpha_dash', 'unique:tenants,slug'],
+            'slug' => ['nullable', 'string', 'max:255', 'alpha_dash', 'unique:tenants,slug', new \App\Rules\NotReservedSlug()],
         ]);
 
         $businessName = trim($validated['business_name'] ?? $validated['workspace_name']);
@@ -56,7 +56,7 @@ class RegistrationController extends Controller
             }
             $slug = $baseSlug;
             $counter = 1;
-            while (Tenant::withTrashed()->where('slug', $slug)->exists()) {
+            while (Tenant::withTrashed()->where('slug', $slug)->exists() || \App\Services\ReservedSlugService::isReserved($slug)) {
                 $slug = "{$baseSlug}-{$counter}";
                 $counter++;
             }

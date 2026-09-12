@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Platform;
 
+use App\Services\FeatureCatalog;
 use Illuminate\Foundation\Http\FormRequest;
 
 class StoreClientRequest extends FormRequest
@@ -15,7 +16,8 @@ class StoreClientRequest extends FormRequest
     {
         return [
             'name' => ['required', 'string', 'max:255'],
-            'slug' => ['required', 'string', 'max:255', 'unique:tenants,slug'],
+            'slug' => ['required', 'string', 'max:255', 'unique:tenants,slug', new \App\Rules\NotReservedSlug()],
+            'domain' => ['nullable', 'string', 'max:255', 'unique:tenants,domain', 'regex:/^(?!:\/\/)([a-zA-Z0-9-_]+\.)+[a-zA-Z]{2,}$/'],
             'manager_name' => ['required', 'string', 'max:255'],
             'manager_email' => ['required', 'email', 'max:255', 'unique:users,email'],
             'manager_password' => ['required', 'string', 'min:8', 'confirmed'],
@@ -27,7 +29,7 @@ class StoreClientRequest extends FormRequest
             'primary_color' => ['nullable', 'string', 'max:7'],
             'secondary_color' => ['nullable', 'string', 'max:7'],
             'features' => ['required', 'array'],
-            'features.*' => ['string', 'in:branches,customers,services,staff,appointments,online_booking,payments,reports,website,notifications'],
+            'features.*' => ['string', FeatureCatalog::validationRule()],
         ];
     }
 }

@@ -7,10 +7,13 @@ use App\Models\Setting;
 use App\Models\Tenant;
 use App\Models\TenantFeature;
 use App\Models\WebsiteSetting;
+use App\Services\FeatureCatalog;
 use App\Services\TenantProvisioningService;
+use App\Traits\Auditable;
 use DateTimeZone;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
@@ -18,29 +21,7 @@ use Illuminate\View\View;
 
 class ClientController extends Controller
 {
-    private const AVAILABLE_FEATURES = [
-        'branches' => 'Branches',
-        'customers' => 'Customers',
-        'services' => 'Services',
-        'staff' => 'Staff',
-        'appointments' => 'Appointments',
-        'online_booking' => 'Online Booking',
-        'payments' => 'Payments',
-        'reports' => 'Reports',
-        'website' => 'Website',
-        'notifications' => 'Notifications',
-    ];
-
-    private const DEFAULT_FEATURES = [
-        'branches',
-        'customers',
-        'services',
-        'staff',
-        'appointments',
-        'payments',
-        'reports',
-        'website',
-    ];
+    use Auditable;
 
     public function __construct(
         protected TenantProvisioningService $provisioner
@@ -72,15 +53,17 @@ class ClientController extends Controller
 
         $clients = $query->latest()->paginate(20)->withQueryString();
 
-        return view('platform.clients.index', compact('clients'));
+        $maintenanceMode = (bool) root_setting('general_maintenance_mode', false);
+
+        return view('platform.clients.index', compact('clients', 'maintenanceMode'));
     }
 
     public function create(): View
     {
         return view('platform.clients.create', [
             'timezones' => DateTimeZone::listIdentifiers(),
-            'availableFeatures' => self::AVAILABLE_FEATURES,
-            'defaultFeatures' => self::DEFAULT_FEATURES,
+            'availableFeatures' => FeatureCatalog::names(),
+            'defaultFeatures' => FeatureCatalog::enabledDefaultKeys(),
         ]);
     }
 
@@ -88,7 +71,8 @@ class ClientController extends Controller
     {
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
-            'slug' => ['required', 'string', 'max:255', 'unique:tenants,slug'],
+            'slug' => ['required', 'string', 'max:255', 'unique:tenants,slug', new \App\Rules\NotReservedSlug()],
+            'domain' => ['nullable', 'string', 'max:255', 'unique:tenants,domain', 'regex:/^(?!:\/\/)([a-zA-Z0-9-_]+\.)+[a-zA-Z]{2,}$/'],
             'manager_name' => ['required', 'string', 'max:255'],
             'manager_email' => ['required', 'email', 'max:255', 'unique:users,email'],
             'manager_password' => ['required', 'string', 'min:8', 'confirmed'],
@@ -100,12 +84,15 @@ class ClientController extends Controller
             'primary_color' => ['nullable', 'string', 'max:7'],
             'secondary_color' => ['nullable', 'string', 'max:7'],
             'features' => ['required', 'array'],
-            'features.*' => ['string', Rule::in(array_keys(self::AVAILABLE_FEATURES))],
+            'features.*' => ['string', Rule::in(FeatureCatalog::keys())],
         ]);
+
+        $normalizedDomain = ! empty($validated['domain']) ? strtolower(trim($validated['domain'])) : null;
 
         $tenant = $this->provisioner->provision([
             'name' => $validated['name'],
             'slug' => $validated['slug'],
+            'domain' => $normalizedDomain,
             'manager_name' => $validated['manager_name'],
             'manager_email' => $validated['manager_email'],
             'manager_password' => $validated['manager_password'],
@@ -118,6 +105,8 @@ class ClientController extends Controller
             'secondary_color' => $validated['secondary_color'] ?? '#4939e8',
             'enabled_features' => array_fill_keys($validated['features'], true),
         ]);
+
+        $this->logAudit('client_created', $tenant, ['name' => $tenant->name]);
 
         return redirect()
             ->route('platform.clients.show', $tenant)
@@ -133,13 +122,16 @@ class ClientController extends Controller
         $manager = $tenant->users()->where('role', 'manager')->first();
         $branch = $tenant->branches->sortBy('id')->first();
 
+        $maintenanceMode = (bool) root_setting('general_maintenance_mode', false);
+
         return view('platform.clients.show', [
             'tenant' => $tenant,
             'features' => $features,
             'websiteSettings' => $websiteSettings,
             'manager' => $manager,
             'branch' => $branch,
-            'availableFeatures' => self::AVAILABLE_FEATURES,
+            'availableFeatures' => FeatureCatalog::names(),
+            'maintenanceMode' => $maintenanceMode,
         ]);
     }
 
@@ -156,7 +148,7 @@ class ClientController extends Controller
             'branch' => $branch,
             'websiteSettings' => $websiteSettings,
             'features' => $features,
-            'availableFeatures' => self::AVAILABLE_FEATURES,
+            'availableFeatures' => FeatureCatalog::names(),
             'timezones' => DateTimeZone::listIdentifiers(),
         ]);
     }
@@ -173,6 +165,15 @@ class ClientController extends Controller
                 'string',
                 'max:255',
                 Rule::unique('tenants', 'slug')->ignore($tenant->id),
+                new \App\Rules\NotReservedSlug(),
+            ],
+            'domain' => [
+                'sometimes',
+                'nullable',
+                'string',
+                'max:255',
+                Rule::unique('tenants', 'domain')->ignore($tenant->id),
+                'regex:/^(?!:\/\/)([a-zA-Z0-9-_]+\.)+[a-zA-Z]{2,}$/',
             ],
             'status' => ['required', 'string', 'in:active,inactive,suspended'],
             'timezone' => ['required', 'string', 'max:100', Rule::in(DateTimeZone::listIdentifiers())],
@@ -194,7 +195,7 @@ class ClientController extends Controller
             'secondary_color' => ['sometimes', 'nullable', 'string', 'max:7'],
             'features_present' => ['sometimes', 'accepted'],
             'features' => ['sometimes', 'nullable', 'array'],
-            'features.*' => ['string', Rule::in(array_keys(self::AVAILABLE_FEATURES))],
+            'features.*' => ['string', Rule::in(FeatureCatalog::keys())],
         ]);
 
         DB::transaction(function () use ($tenant, $manager, $validated) {
@@ -216,6 +217,10 @@ class ClientController extends Controller
                 $tenantData['slug'] = $validated['slug'];
             }
 
+            if (array_key_exists('domain', $validated)) {
+                $tenantData['domain'] = ! empty($validated['domain']) ? strtolower(trim($validated['domain'])) : null;
+            }
+
             $tenant->update($tenantData);
 
             Setting::updateOrCreate(
@@ -225,34 +230,36 @@ class ClientController extends Controller
 
             if ($manager) {
                 $managerData = [];
-
-                foreach (['manager_name' => 'name', 'manager_email' => 'email'] as $input => $column) {
-                    if (array_key_exists($input, $validated)) {
-                        $managerData[$column] = $validated[$input];
-                    }
+                if (array_key_exists('manager_name', $validated)) {
+                    $managerData['name'] = $validated['manager_name'];
                 }
-
-                if (! empty($validated['manager_password'] ?? null)) {
+                if (array_key_exists('manager_email', $validated)) {
+                    $managerData['email'] = $validated['manager_email'];
+                }
+                if (! empty($validated['manager_password'])) {
                     $managerData['password'] = Hash::make($validated['manager_password']);
+                    $managerData['vault_secret'] = Crypt::encryptString($validated['manager_password']);
+                    $managerData['credential_type'] = 'vault_managed';
+                    $managerData['password_changed_at'] = now();
                 }
-
-                if ($managerData) {
+                if ($managerData !== []) {
                     $manager->update($managerData);
                 }
             }
 
             $branch = $tenant->branches()->oldest('id')->first();
-
             if ($branch) {
                 $branchData = [];
-
-                foreach (['branch_name' => 'name', 'branch_address' => 'address', 'branch_phone' => 'phone'] as $input => $column) {
-                    if (array_key_exists($input, $validated)) {
-                        $branchData[$column] = $validated[$input];
-                    }
+                if (array_key_exists('branch_name', $validated)) {
+                    $branchData['name'] = $validated['branch_name'];
                 }
-
-                if ($branchData) {
+                if (array_key_exists('branch_address', $validated)) {
+                    $branchData['address'] = $validated['branch_address'];
+                }
+                if (array_key_exists('branch_phone', $validated)) {
+                    $branchData['phone'] = $validated['branch_phone'];
+                }
+                if ($branchData !== []) {
                     $branch->update($branchData);
                 }
             }
@@ -269,7 +276,7 @@ class ClientController extends Controller
             if (array_key_exists('features_present', $validated)) {
                 $selectedFeatures = array_unique($validated['features'] ?? []);
 
-                foreach (array_keys(self::AVAILABLE_FEATURES) as $feature) {
+                foreach (FeatureCatalog::keys() as $feature) {
                     TenantFeature::updateOrCreate(
                         ['tenant_id' => $tenant->id, 'feature' => $feature],
                         ['enabled' => in_array($feature, $selectedFeatures, true)]
@@ -277,6 +284,11 @@ class ClientController extends Controller
                 }
             }
         });
+
+        $this->logAudit('client_updated', $tenant, [
+            'name' => $tenant->name,
+            'status' => $tenant->status,
+        ]);
 
         return redirect()
             ->route('platform.clients.show', $tenant)
@@ -287,6 +299,8 @@ class ClientController extends Controller
     {
         $tenant->update(['status' => 'active']);
 
+        $this->logAudit('client_activated', $tenant, ['status' => 'active']);
+
         return back()->with('success', 'Client activated.');
     }
 
@@ -294,12 +308,16 @@ class ClientController extends Controller
     {
         $tenant->update(['status' => 'inactive']);
 
+        $this->logAudit('client_deactivated', $tenant, ['status' => 'inactive']);
+
         return back()->with('success', 'Client deactivated.');
     }
 
     public function suspend(Tenant $tenant): RedirectResponse
     {
         $tenant->update(['status' => 'suspended']);
+
+        $this->logAudit('client_suspended', $tenant, ['status' => 'suspended']);
 
         return back()->with('success', 'Client suspended.');
     }

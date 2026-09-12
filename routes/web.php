@@ -28,6 +28,7 @@ use App\Http\Controllers\Platform\RootAccountController;
 use App\Http\Controllers\Platform\SecurityCenterController;
 use App\Http\Controllers\Platform\SystemHealthController;
 use App\Http\Controllers\PublicBookingController;
+use App\Http\Controllers\PublicWebsiteController;
 use App\Http\Controllers\RegistrationController;
 use Illuminate\Support\Facades\Route;
 
@@ -64,7 +65,7 @@ Route::prefix('booking/{tenant:slug}')->name('booking.')->group(function () {
 
 Route::prefix('trimly-root')->name('platform.')->middleware(['auth', 'platform.admin'])->group(function () {
     Route::get('/', [PlatformDashboardController::class, 'index'])->name('dashboard');
-    Route::resource('clients', ClientController::class)->parameters(['clients' => 'tenant']);
+    Route::resource('clients', ClientController::class)->parameters(['clients' => 'tenant'])->except(['destroy']);
     Route::post('clients/{tenant}/activate', [ClientController::class, 'activate'])->name('clients.activate');
     Route::post('clients/{tenant}/deactivate', [ClientController::class, 'deactivate'])->name('clients.deactivate');
     Route::post('clients/{tenant}/suspend', [ClientController::class, 'suspend'])->name('clients.suspend');
@@ -203,3 +204,7 @@ Route::middleware(['auth', 'tenant.user'])->group(function () {
     Route::get('/settings/website', [WebsiteSettingController::class, 'index'])->name('settings.website.index');
     Route::post('/settings/website', [WebsiteSettingController::class, 'update'])->name('settings.website.update');
 });
+
+// Public Tenant Website (Customer Interface)
+Route::get('/shop/{tenant}', [PublicWebsiteController::class, 'show'])->name('tenant.website');
+Route::get('/{tenant}', [PublicWebsiteController::class, 'show'])->where('tenant', '[a-zA-Z0-9\-_\.]+')->name('tenant.home');
