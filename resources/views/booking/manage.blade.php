@@ -65,7 +65,7 @@
     </div>
 
     <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;border-top:1px solid var(--border);padding-top:20px">
-        <a href="{{ route('booking.calendar', [$tenant->slug, $appointment->booking_reference]) }}" class="btn btn-secondary">
+        <a href="{{ route('booking.calendar', [$tenant->slug, $appointment->booking_reference, 'token' => $token]) }}" class="btn btn-secondary">
             📅 Download Calendar (.ics)
         </a>
 

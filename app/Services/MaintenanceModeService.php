@@ -92,7 +92,7 @@ class MaintenanceModeService
     public function isPublicBookingAccessible(): bool
     {
         $override = root_setting('maintenance_scope_public_booking');
-        if ($override !== null) {
+        if ($override !== null && $override !== '') {
             return filter_var($override, FILTER_VALIDATE_BOOLEAN);
         }
 

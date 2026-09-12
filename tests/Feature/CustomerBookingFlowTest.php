@@ -295,7 +295,7 @@ class CustomerBookingFlowTest extends TestCase
         $this->assertSame('+1 555-3333', $customer->phone);
     }
 
-    public function test_download_calendar_returns_valid_ics_file(): void
+    public function test_download_calendar_requires_valid_token_and_returns_valid_ics_file(): void
     {
         $tomorrow = Carbon::today()->addDay()->toDateString();
         $customer = Customer::create([
@@ -317,11 +317,134 @@ class CustomerBookingFlowTest extends TestCase
             'status' => 'confirmed',
         ]);
 
-        $response = $this->get("/booking/crown-barbers/calendar/{$apt->booking_reference}");
+        // Unauthenticated access without token is rejected
+        $this->get("/booking/crown-barbers/calendar/{$apt->booking_reference}")->assertForbidden();
 
+        // Access with valid token succeeds
+        $response = $this->get("/booking/crown-barbers/calendar/{$apt->booking_reference}?token={$apt->token}");
         $response->assertOk();
         $response->assertHeader('Content-Type', 'text/calendar; charset=utf-8');
         $this->assertStringContainsString('BEGIN:VCALENDAR', $response->getContent());
         $this->assertStringContainsString($apt->booking_reference, $response->getContent());
+    }
+
+    public function test_cannot_book_when_branch_is_closed(): void
+    {
+        $tomorrow = Carbon::today()->addDay();
+        $tomorrowDate = $tomorrow->toDateString();
+        $dayOfWeek = strtolower($tomorrow->format('l'));
+
+        // Mark branch closed on that day
+        BusinessHour::where('tenant_id', $this->tenant->id)
+            ->where('branch_id', $this->branch->id)
+            ->where('day_of_week', $dayOfWeek)
+            ->update(['is_closed' => true]);
+
+        $this->withSession([
+            'booking.service_id' => $this->service->id,
+            'booking.branch_id' => $this->branch->id,
+            'booking.staff_id' => $this->staff->id,
+            'booking.date' => $tomorrowDate,
+            'booking.start_time' => '10:00',
+            'booking.end_time' => '10:30',
+        ]);
+
+        $response = $this->post('/booking/crown-barbers/details', [
+            'customer_name' => 'Closed Day Booker',
+            'customer_phone' => '+1 555-0001',
+        ]);
+
+        $response->assertSessionHasErrors(['start_time']);
+    }
+
+    public function test_cannot_book_when_staff_is_not_working(): void
+    {
+        $tomorrow = Carbon::today()->addDay();
+        $tomorrowDate = $tomorrow->toDateString();
+        $dayOfWeek = strtolower($tomorrow->format('l'));
+
+        // Set staff availability to not working
+        StaffAvailability::create([
+            'tenant_id' => $this->tenant->id,
+            'user_id' => $this->staff->id,
+            'day_of_week' => $dayOfWeek,
+            'is_working' => false,
+        ]);
+
+        $this->withSession([
+            'booking.service_id' => $this->service->id,
+            'booking.branch_id' => $this->branch->id,
+            'booking.staff_id' => $this->staff->id,
+            'booking.date' => $tomorrowDate,
+            'booking.start_time' => '10:00',
+            'booking.end_time' => '10:30',
+        ]);
+
+        $response = $this->post('/booking/crown-barbers/details', [
+            'customer_name' => 'Off Duty Booker',
+            'customer_phone' => '+1 555-0002',
+        ]);
+
+        $response->assertSessionHasErrors(['start_time']);
+    }
+
+    public function test_concurrent_or_conflicting_booking_returns_clean_error(): void
+    {
+        $tomorrow = Carbon::today()->addDay()->toDateString();
+
+        // Pre-create conflicting appointment for this staff at 10:00-10:30
+        $customer1 = Customer::create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'First Customer',
+            'phone' => '+1 555-1111',
+            'status' => 'active',
+        ]);
+
+        Appointment::create([
+            'tenant_id' => $this->tenant->id,
+            'branch_id' => $this->branch->id,
+            'customer_id' => $customer1->id,
+            'staff_id' => $this->staff->id,
+            'service_id' => $this->service->id,
+            'date' => $tomorrow,
+            'start_time' => '10:00',
+            'end_time' => '10:30',
+            'status' => 'confirmed',
+        ]);
+
+        // Second customer attempts to book overlapping slot (10:00-10:30)
+        $this->withSession([
+            'booking.service_id' => $this->service->id,
+            'booking.branch_id' => $this->branch->id,
+            'booking.staff_id' => $this->staff->id,
+            'booking.date' => $tomorrow,
+            'booking.start_time' => '10:00',
+            'booking.end_time' => '10:30',
+        ]);
+
+        $response = $this->post('/booking/crown-barbers/details', [
+            'customer_name' => 'Second Customer',
+            'customer_phone' => '+1 555-2222',
+        ]);
+
+        $response->assertRedirect(route('booking.datetime', 'crown-barbers'));
+        $response->assertSessionHasErrors(['start_time']);
+    }
+
+    public function test_custom_domain_host_header_resolves_tenant_website_and_booking(): void
+    {
+        // Visiting root with custom domain Host header serves tenant website
+        $response = $this->get('http://crownbarbers.com/');
+        $response->assertOk();
+        $response->assertViewIs('website.show');
+        $response->assertSee('Crown Barbershop');
+
+        // Visiting /booking with custom domain Host header redirects to tenant booking
+        $bookingResponse = $this->get('http://crownbarbers.com/booking');
+        $bookingResponse->assertRedirect(route('booking.index', 'crown-barbers'));
+
+        // Visiting /portal with custom domain Host header redirects to customer portal login
+        $portalResponse = $this->get('http://crownbarbers.com/portal');
+        $portalResponse->assertRedirect(route('customer.login', 'crown-barbers'));
     }
 }

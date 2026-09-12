@@ -33,8 +33,49 @@ use App\Http\Controllers\PublicWebsiteController;
 use App\Http\Controllers\RegistrationController;
 use Illuminate\Support\Facades\Route;
 
-Route::get('/', function () {
+Route::get('/', function (\Illuminate\Http\Request $request) {
+    $host = $request->getHost();
+    if ($host && ! in_array($host, ['localhost', '127.0.0.1', 'trimly.test', 'trimly.app'], true)) {
+        $tenant = \App\Models\Tenant::where('domain', $host)
+            ->where('status', 'active')
+            ->where('is_active', true)
+            ->first();
+        if ($tenant) {
+            return app(PublicWebsiteController::class)->show($request, $tenant->slug);
+        }
+    }
+
     return redirect()->route('login');
+});
+
+Route::get('/booking', function (\Illuminate\Http\Request $request) {
+    $host = $request->getHost();
+    if ($host && ! in_array($host, ['localhost', '127.0.0.1', 'trimly.test', 'trimly.app'], true)) {
+        $tenant = \App\Models\Tenant::where('domain', $host)
+            ->where('status', 'active')
+            ->where('is_active', true)
+            ->first();
+        if ($tenant) {
+            return redirect()->route('booking.index', $tenant->slug);
+        }
+    }
+
+    abort(404);
+});
+
+Route::get('/portal', function (\Illuminate\Http\Request $request) {
+    $host = $request->getHost();
+    if ($host && ! in_array($host, ['localhost', '127.0.0.1', 'trimly.test', 'trimly.app'], true)) {
+        $tenant = \App\Models\Tenant::where('domain', $host)
+            ->where('status', 'active')
+            ->where('is_active', true)
+            ->first();
+        if ($tenant) {
+            return redirect()->route('customer.login', $tenant->slug);
+        }
+    }
+
+    abort(404);
 });
 
 Route::middleware('auth')->group(function () {

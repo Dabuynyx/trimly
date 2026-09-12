@@ -3,7 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\Appointment;
+use App\Models\BusinessHour;
 use App\Models\Customer;
+use App\Models\StaffAvailability;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\BookingAvailabilityService;
@@ -11,9 +13,12 @@ use App\Services\NotificationService;
 use App\Services\ReservedSlugService;
 use App\Traits\Auditable;
 use Carbon\Carbon;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\View\View;
@@ -305,13 +310,15 @@ class CustomerPortalController extends Controller
         ], 'appointment_management');
 
         try {
-            NotificationService::notifyTenant(
-                $tenant->id,
-                'Appointment Cancelled',
-                "Appointment {$appointment->booking_reference} for {$user->name} has been cancelled.",
-                'appointment',
-                route('appointments.index')
-            );
+            if (class_exists(NotificationService::class) && method_exists(NotificationService::class, 'notifyTenant')) {
+                NotificationService::notifyTenant(
+                    $tenant->id,
+                    'Appointment Cancelled',
+                    "Appointment {$appointment->booking_reference} for {$user->name} has been cancelled.",
+                    'appointment',
+                    route('appointments.index')
+                );
+            }
         } catch (\Throwable $e) {
             // Notification failure does not block action
         }
@@ -384,43 +391,100 @@ class CustomerPortalController extends Controller
             return back()->with('error', 'Selected time has already passed. Please select a future time.');
         }
 
+        $targetDate = Carbon::parse($newDate);
+        $dayOfWeekString = strtolower($targetDate->format('l'));
+        $dayOfWeekInt = $targetDate->dayOfWeek;
+
+        // Verify Branch Business Hours
+        $businessHour = BusinessHour::query()
+            ->where('tenant_id', $tenant->id)
+            ->where(function ($q) use ($appointment) {
+                $q->where('branch_id', $appointment->branch_id)
+                  ->orWhereNull('branch_id');
+            })
+            ->where(function ($q) use ($dayOfWeekString, $dayOfWeekInt) {
+                $q->where('day_of_week', $dayOfWeekString)
+                  ->orWhere('day_of_week', (string) $dayOfWeekInt);
+            })
+            ->orderByRaw('branch_id IS NULL ASC')
+            ->first();
+
+        if (! $businessHour || $businessHour->is_closed) {
+            return back()->with('error', 'The branch is closed on the selected day.');
+        }
+
+        $branchOpen = substr(is_object($businessHour->open_time) ? $businessHour->open_time->format('H:i') : (string) $businessHour->open_time, 0, 5);
+        $branchClose = substr(is_object($businessHour->close_time) ? $businessHour->close_time->format('H:i') : (string) $businessHour->close_time, 0, 5);
+
+        if ($newStart < $branchOpen || $newEnd > $branchClose) {
+            return back()->with('error', 'The selected time slot is outside the branch business hours.');
+        }
+
+        // Verify Staff Schedule
+        $staffAvail = StaffAvailability::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('user_id', $appointment->staff_id)
+            ->where(function ($q) use ($dayOfWeekString, $dayOfWeekInt) {
+                $q->where('day_of_week', $dayOfWeekString)
+                  ->orWhere('day_of_week', (string) $dayOfWeekInt);
+            })
+            ->first();
+
+        if ($staffAvail) {
+            if (! $staffAvail->is_working) {
+                return back()->with('error', 'The assigned staff member is not working on this day.');
+            }
+            $sStart = $staffAvail->start_time ? substr(is_object($staffAvail->start_time) ? $staffAvail->start_time->format('H:i') : (string) $staffAvail->start_time, 0, 5) : $branchOpen;
+            $sEnd = $staffAvail->end_time ? substr(is_object($staffAvail->end_time) ? $staffAvail->end_time->format('H:i') : (string) $staffAvail->end_time, 0, 5) : $branchClose;
+            if ($newStart < $sStart || $newEnd > $sEnd) {
+                return back()->with('error', 'The selected time slot is outside the staff member\'s working hours.');
+            }
+        }
+
         try {
-            DB::transaction(function () use ($tenant, $appointment, $newDate, $newStart, $newEnd, $availabilityService) {
-                // Ensure the assigned staff is free
-                $conflict = Appointment::query()
-                    ->where('tenant_id', $tenant->id)
-                    ->where('staff_id', $appointment->staff_id)
-                    ->where('date', $newDate)
-                    ->where('id', '!=', $appointment->id)
-                    ->whereIn('status', ['pending', 'confirmed'])
-                    ->where(function ($q) use ($newStart, $newEnd) {
-                        $q->where('start_time', '<', $newEnd)
-                          ->where('end_time', '>', $newStart);
-                    })
-                    ->lockForUpdate()
-                    ->exists();
+            $lockKey = "booking_lock:{$tenant->id}:{$appointment->staff_id}:{$newDate}";
+            Cache::lock($lockKey, 10)->block(5, function () use ($tenant, $appointment, $newDate, $newStart, $newEnd) {
+                DB::transaction(function () use ($tenant, $appointment, $newDate, $newStart, $newEnd) {
+                    // Ensure the assigned staff is free
+                    $conflict = Appointment::query()
+                        ->where('tenant_id', $tenant->id)
+                        ->where('staff_id', $appointment->staff_id)
+                        ->where('date', $newDate)
+                        ->where('id', '!=', $appointment->id)
+                        ->whereIn('status', ['pending', 'confirmed'])
+                        ->where(function ($q) use ($newStart, $newEnd) {
+                            $q->where('start_time', '<', $newEnd)
+                              ->where('end_time', '>', $newStart);
+                        })
+                        ->lockForUpdate()
+                        ->exists();
 
-                if ($conflict) {
-                    throw new \RuntimeException('The selected time slot is no longer available. Please select another slot.');
-                }
+                    if ($conflict) {
+                        throw new \RuntimeException('The selected time slot is no longer available. Please select another slot.');
+                    }
 
-                $oldDate = $appointment->date;
-                $oldTime = $appointment->start_time;
+                    $oldDate = $appointment->date;
+                    $oldTime = $appointment->start_time;
 
-                $appointment->update([
-                    'date' => $newDate,
-                    'start_time' => $newStart,
-                    'end_time' => $newEnd,
-                    'status' => 'pending',
-                ]);
+                    $appointment->update([
+                        'date' => $newDate,
+                        'start_time' => $newStart,
+                        'end_time' => $newEnd,
+                        'status' => 'pending',
+                    ]);
 
-                $this->logAudit('customer_rescheduled_appointment', $appointment, [
-                    'tenant_id' => $tenant->id,
-                    'booking_reference' => $appointment->booking_reference,
-                    'from' => ['date' => $oldDate, 'start_time' => $oldTime],
-                    'to' => ['date' => $newDate, 'start_time' => $newStart],
-                ], 'appointment_management');
+                    $this->logAudit('customer_rescheduled_appointment', $appointment, [
+                        'tenant_id' => $tenant->id,
+                        'booking_reference' => $appointment->booking_reference,
+                        'from' => ['date' => $oldDate, 'start_time' => $oldTime],
+                        'to' => ['date' => $newDate, 'start_time' => $newStart],
+                    ], 'appointment_management');
+                });
             });
+        } catch (LockTimeoutException $e) {
+            return back()->with('error', 'This time slot is currently being processed. Please try again in a moment.');
+        } catch (QueryException $e) {
+            return back()->with('error', 'The selected time slot is no longer available. Please select another slot.');
         } catch (\RuntimeException $e) {
             return back()->with('error', $e->getMessage());
         }

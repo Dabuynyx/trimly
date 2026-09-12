@@ -4,8 +4,10 @@ namespace App\Http\Controllers;
 
 use App\Models\Appointment;
 use App\Models\Branch;
+use App\Models\BusinessHour;
 use App\Models\Customer;
 use App\Models\Service;
+use App\Models\StaffAvailability;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\BookingAvailabilityService;
@@ -13,10 +15,13 @@ use App\Services\NotificationService;
 use App\Services\ReservedSlugService;
 use App\Traits\Auditable;
 use Carbon\Carbon;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -356,27 +361,129 @@ class PublicBookingController extends Controller
                 ->withErrors(['start_time' => 'The selected slot is in the past. Please choose an upcoming time.']);
         }
 
+        $targetDate = Carbon::parse($date);
+        $dayOfWeekString = strtolower($targetDate->format('l'));
+        $dayOfWeekInt = $targetDate->dayOfWeek;
+
+        // Verify Branch Business Hours
+        $businessHour = BusinessHour::query()
+            ->where('tenant_id', $tenant->id)
+            ->where(function ($q) use ($branch) {
+                $q->where('branch_id', $branch->id)
+                  ->orWhereNull('branch_id');
+            })
+            ->where(function ($q) use ($dayOfWeekString, $dayOfWeekInt) {
+                $q->where('day_of_week', $dayOfWeekString)
+                  ->orWhere('day_of_week', (string) $dayOfWeekInt);
+            })
+            ->orderByRaw('branch_id IS NULL ASC')
+            ->first();
+
+        if (! $businessHour || $businessHour->is_closed) {
+            return redirect()->route('booking.datetime', $slug)
+                ->withErrors(['start_time' => 'The branch is closed on the selected day. Please select another date.']);
+        }
+
+        $branchOpen = substr(is_object($businessHour->open_time) ? $businessHour->open_time->format('H:i') : (string) $businessHour->open_time, 0, 5);
+        $branchClose = substr(is_object($businessHour->close_time) ? $businessHour->close_time->format('H:i') : (string) $businessHour->close_time, 0, 5);
+
+        if ($startTime < $branchOpen || $endTime > $branchClose) {
+            return redirect()->route('booking.datetime', $slug)
+                ->withErrors(['start_time' => 'The selected time slot is outside the branch business hours.']);
+        }
+
+        $lockKey = $staffId
+            ? "booking_lock:{$tenant->id}:{$staffId}:{$date}"
+            : "booking_lock:{$tenant->id}:pool:{$date}";
+
         try {
-            $appointment = DB::transaction(function () use ($tenant, $branch, $service, $staffId, $date, $startTime, $endTime, $validated, $request) {
-                // 1. Resolve or allocate staff member
-                $assignedStaffId = $staffId;
+            $appointment = Cache::lock($lockKey, 10)->block(5, function () use ($tenant, $branch, $service, $staffId, $date, $startTime, $endTime, $validated, $request, $dayOfWeekString, $dayOfWeekInt, $branchOpen, $branchClose) {
+                return DB::transaction(function () use ($tenant, $branch, $service, $staffId, $date, $startTime, $endTime, $validated, $request, $dayOfWeekString, $dayOfWeekInt, $branchOpen, $branchClose) {
+                    // 1. Resolve or allocate staff member
+                    $assignedStaffId = $staffId;
 
-                if (! $assignedStaffId) {
-                    // Automatically find an available staff member who is free
-                    $staffQuery = User::query()
-                        ->where('tenant_id', $tenant->id)
-                        ->where('is_active', true)
-                        ->whereIn('role', ['staff', 'manager'])
-                        ->where(function ($q) use ($branch) {
-                            $q->where('branch_id', $branch->id)
-                              ->orWhereNull('branch_id');
-                        });
+                    if (! $assignedStaffId) {
+                        // Automatically find an available staff member who is free and scheduled to work
+                        $staffQuery = User::query()
+                            ->where('tenant_id', $tenant->id)
+                            ->where('is_active', true)
+                            ->whereIn('role', ['staff', 'manager'])
+                            ->where(function ($q) use ($branch) {
+                                $q->where('branch_id', $branch->id)
+                                  ->orWhereNull('branch_id');
+                            });
 
-                    $availableStaff = null;
-                    foreach ($staffQuery->get() as $candidate) {
+                        $availableStaff = null;
+                        foreach ($staffQuery->get() as $candidate) {
+                            $candidateAvail = StaffAvailability::query()
+                                ->where('tenant_id', $tenant->id)
+                                ->where('user_id', $candidate->id)
+                                ->where(function ($q) use ($dayOfWeekString, $dayOfWeekInt) {
+                                    $q->where('day_of_week', $dayOfWeekString)
+                                      ->orWhere('day_of_week', (string) $dayOfWeekInt);
+                                })
+                                ->first();
+
+                            if ($candidateAvail) {
+                                if (! $candidateAvail->is_working) {
+                                    continue;
+                                }
+                                $cStart = $candidateAvail->start_time ? substr(is_object($candidateAvail->start_time) ? $candidateAvail->start_time->format('H:i') : (string) $candidateAvail->start_time, 0, 5) : $branchOpen;
+                                $cEnd = $candidateAvail->end_time ? substr(is_object($candidateAvail->end_time) ? $candidateAvail->end_time->format('H:i') : (string) $candidateAvail->end_time, 0, 5) : $branchClose;
+                                if ($startTime < $cStart || $endTime > $cEnd) {
+                                    continue;
+                                }
+                            }
+
+                            $conflict = Appointment::query()
+                                ->where('tenant_id', $tenant->id)
+                                ->where('staff_id', $candidate->id)
+                                ->where('date', $date)
+                                ->whereIn('status', ['pending', 'confirmed'])
+                                ->where(function ($q) use ($startTime, $endTime) {
+                                    $q->where('start_time', '<', $endTime)
+                                      ->where('end_time', '>', $startTime);
+                                })
+                                ->lockForUpdate()
+                                ->exists();
+
+                            if (! $conflict) {
+                                $availableStaff = $candidate;
+                                break;
+                            }
+                        }
+
+                        if (! $availableStaff) {
+                            throw new \RuntimeException('No staff members are available for this slot. Please select another time.');
+                        }
+
+                        $assignedStaffId = $availableStaff->id;
+                    } else {
+                        // Check staff schedule for selected staff
+                        $staffAvail = StaffAvailability::query()
+                            ->where('tenant_id', $tenant->id)
+                            ->where('user_id', $assignedStaffId)
+                            ->where(function ($q) use ($dayOfWeekString, $dayOfWeekInt) {
+                                $q->where('day_of_week', $dayOfWeekString)
+                                  ->orWhere('day_of_week', (string) $dayOfWeekInt);
+                            })
+                            ->first();
+
+                        if ($staffAvail) {
+                            if (! $staffAvail->is_working) {
+                                throw new \RuntimeException('The selected staff member is not scheduled to work on this day.');
+                            }
+                            $sStart = $staffAvail->start_time ? substr(is_object($staffAvail->start_time) ? $staffAvail->start_time->format('H:i') : (string) $staffAvail->start_time, 0, 5) : $branchOpen;
+                            $sEnd = $staffAvail->end_time ? substr(is_object($staffAvail->end_time) ? $staffAvail->end_time->format('H:i') : (string) $staffAvail->end_time, 0, 5) : $branchClose;
+                            if ($startTime < $sStart || $endTime > $sEnd) {
+                                throw new \RuntimeException('The selected time slot is outside this staff member\'s working hours.');
+                            }
+                        }
+
+                        // Check conflicts for selected staff with concurrency lock
                         $conflict = Appointment::query()
                             ->where('tenant_id', $tenant->id)
-                            ->where('staff_id', $candidate->id)
+                            ->where('staff_id', $assignedStaffId)
                             ->where('date', $date)
                             ->whereIn('status', ['pending', 'confirmed'])
                             ->where(function ($q) use ($startTime, $endTime) {
@@ -386,108 +493,90 @@ class PublicBookingController extends Controller
                             ->lockForUpdate()
                             ->exists();
 
-                        if (! $conflict) {
-                            $availableStaff = $candidate;
-                            break;
+                        if ($conflict) {
+                            throw new \RuntimeException('This time slot was just booked by another customer. Please select another available time.');
                         }
                     }
 
-                    if (! $availableStaff) {
-                        throw new \RuntimeException('No staff members are available for this slot. Please select another time.');
+                    // 2. Customer record handling
+                    $currentUser = Auth::user();
+                    $customerUserId = null;
+
+                    if ($currentUser && $currentUser->role === 'customer' && (int) $currentUser->tenant_id === (int) $tenant->id) {
+                        $customerUserId = $currentUser->id;
+                    } elseif (! empty($validated['create_account']) && ! empty($validated['customer_email']) && ! empty($validated['password'])) {
+                        // Create customer account if email doesn't already exist for this tenant
+                        $existing = User::where('tenant_id', $tenant->id)->where('email', $validated['customer_email'])->first();
+                        if (! $existing) {
+                            $newUser = User::create([
+                                'tenant_id' => $tenant->id,
+                                'name' => $validated['customer_name'],
+                                'email' => $validated['customer_email'],
+                                'password' => Hash::make($validated['password']),
+                                'role' => 'customer',
+                                'is_active' => true,
+                            ]);
+                            $customerUserId = $newUser->id;
+                            Auth::login($newUser);
+                        }
                     }
 
-                    $assignedStaffId = $availableStaff->id;
-                } else {
-                    // Check conflicts for selected staff with concurrency lock
-                    $conflict = Appointment::query()
+                    $customer = Customer::query()
                         ->where('tenant_id', $tenant->id)
-                        ->where('staff_id', $assignedStaffId)
-                        ->where('date', $date)
-                        ->whereIn('status', ['pending', 'confirmed'])
-                        ->where(function ($q) use ($startTime, $endTime) {
-                            $q->where('start_time', '<', $endTime)
-                              ->where('end_time', '>', $startTime);
+                        ->where(function ($q) use ($validated) {
+                            $q->where('phone', $validated['customer_phone']);
+                            if (! empty($validated['customer_email'])) {
+                                $q->orWhere('email', $validated['customer_email']);
+                            }
                         })
-                        ->lockForUpdate()
-                        ->exists();
+                        ->first();
 
-                    if ($conflict) {
-                        throw new \RuntimeException('This time slot was just booked by another customer. Please select another available time.');
-                    }
-                }
-
-                // 2. Customer record handling
-                $currentUser = Auth::user();
-                $customerUserId = null;
-
-                if ($currentUser && $currentUser->role === 'customer' && (int) $currentUser->tenant_id === (int) $tenant->id) {
-                    $customerUserId = $currentUser->id;
-                } elseif (! empty($validated['create_account']) && ! empty($validated['customer_email']) && ! empty($validated['password'])) {
-                    // Create customer account if email doesn't already exist for this tenant
-                    $existing = User::where('tenant_id', $tenant->id)->where('email', $validated['customer_email'])->first();
-                    if (! $existing) {
-                        $newUser = User::create([
-                            'tenant_id' => $tenant->id,
+                    if ($customer) {
+                        $customer->update([
+                            'branch_id' => $branch->id,
                             'name' => $validated['customer_name'],
-                            'email' => $validated['customer_email'],
-                            'password' => Hash::make($validated['password']),
-                            'role' => 'customer',
-                            'is_active' => true,
+                            'email' => $validated['customer_email'] ?? $customer->email,
+                            'phone' => $validated['customer_phone'],
+                            'user_id' => $customerUserId ?? $customer->user_id,
+                            'status' => 'active',
                         ]);
-                        $customerUserId = $newUser->id;
-                        Auth::login($newUser);
+                    } else {
+                        $customer = Customer::create([
+                            'tenant_id' => $tenant->id,
+                            'branch_id' => $branch->id,
+                            'user_id' => $customerUserId,
+                            'name' => $validated['customer_name'],
+                            'email' => $validated['customer_email'] ?? null,
+                            'phone' => $validated['customer_phone'],
+                            'status' => 'active',
+                        ]);
                     }
-                }
 
-                $customer = Customer::query()
-                    ->where('tenant_id', $tenant->id)
-                    ->where(function ($q) use ($validated) {
-                        $q->where('phone', $validated['customer_phone']);
-                        if (! empty($validated['customer_email'])) {
-                            $q->orWhere('email', $validated['customer_email']);
-                        }
-                    })
-                    ->first();
-
-                if ($customer) {
-                    $customer->update([
-                        'branch_id' => $branch->id,
-                        'name' => $validated['customer_name'],
-                        'email' => $validated['customer_email'] ?? $customer->email,
-                        'phone' => $validated['customer_phone'],
-                        'user_id' => $customerUserId ?? $customer->user_id,
-                        'status' => 'active',
-                    ]);
-                } else {
-                    $customer = Customer::create([
+                    // 3. Create Appointment
+                    $appointment = Appointment::create([
                         'tenant_id' => $tenant->id,
                         'branch_id' => $branch->id,
-                        'user_id' => $customerUserId,
-                        'name' => $validated['customer_name'],
-                        'email' => $validated['customer_email'] ?? null,
-                        'phone' => $validated['customer_phone'],
-                        'status' => 'active',
+                        'customer_id' => $customer->id,
+                        'staff_id' => $assignedStaffId,
+                        'service_id' => $service->id,
+                        'date' => $date,
+                        'start_time' => $startTime,
+                        'end_time' => $endTime,
+                        'status' => 'pending',
+                        'price_cents' => $service->price_cents,
+                        'notes' => $validated['notes'] ?? null,
+                        'created_by' => $customerUserId,
                     ]);
-                }
 
-                // 3. Create Appointment
-                $appointment = Appointment::create([
-                    'tenant_id' => $tenant->id,
-                    'branch_id' => $branch->id,
-                    'customer_id' => $customer->id,
-                    'staff_id' => $assignedStaffId,
-                    'service_id' => $service->id,
-                    'date' => $date,
-                    'start_time' => $startTime,
-                    'end_time' => $endTime,
-                    'status' => 'pending',
-                    'price_cents' => $service->price_cents,
-                    'notes' => $validated['notes'] ?? null,
-                    'created_by' => $customerUserId,
-                ]);
-
-                return $appointment;
+                    return $appointment;
+                });
             });
+        } catch (LockTimeoutException $e) {
+            return redirect()->route('booking.datetime', $slug)
+                ->withErrors(['start_time' => 'This time slot is currently being processed by another customer. Please try again in a moment.']);
+        } catch (QueryException $e) {
+            return redirect()->route('booking.datetime', $slug)
+                ->withErrors(['start_time' => 'This time slot was just booked by another customer. Please select another available time.']);
         } catch (\RuntimeException $e) {
             return redirect()->route('booking.datetime', $slug)
                 ->withErrors(['start_time' => $e->getMessage()]);
@@ -501,13 +590,15 @@ class PublicBookingController extends Controller
 
         // Send platform/tenant notification safely
         try {
-            NotificationService::notifyTenant(
-                $tenant->id,
-                'New Booking Received',
-                "New booking {$appointment->booking_reference} for {$service->name} on " . Carbon::parse($appointment->date)->format('M j, Y') . " at {$appointment->start_time}.",
-                'appointment',
-                route('appointments.index')
-            );
+            if (class_exists(NotificationService::class) && method_exists(NotificationService::class, 'notifyTenant')) {
+                NotificationService::notifyTenant(
+                    $tenant->id,
+                    'New Booking Received',
+                    "New booking {$appointment->booking_reference} for {$service->name} on " . Carbon::parse($appointment->date)->format('M j, Y') . " at {$appointment->start_time}.",
+                    'appointment',
+                    route('appointments.index')
+                );
+            }
         } catch (\Throwable $e) {
             // Notification failures do not disrupt the customer booking
         }
@@ -762,42 +853,99 @@ class PublicBookingController extends Controller
             return back()->with('error', 'Selected time has already passed. Please choose a future time slot.');
         }
 
+        $targetDate = Carbon::parse($newDate);
+        $dayOfWeekString = strtolower($targetDate->format('l'));
+        $dayOfWeekInt = $targetDate->dayOfWeek;
+
+        // Verify Branch Business Hours
+        $businessHour = BusinessHour::query()
+            ->where('tenant_id', $tenant->id)
+            ->where(function ($q) use ($appointment) {
+                $q->where('branch_id', $appointment->branch_id)
+                  ->orWhereNull('branch_id');
+            })
+            ->where(function ($q) use ($dayOfWeekString, $dayOfWeekInt) {
+                $q->where('day_of_week', $dayOfWeekString)
+                  ->orWhere('day_of_week', (string) $dayOfWeekInt);
+            })
+            ->orderByRaw('branch_id IS NULL ASC')
+            ->first();
+
+        if (! $businessHour || $businessHour->is_closed) {
+            return back()->with('error', 'The branch is closed on the selected day.');
+        }
+
+        $branchOpen = substr(is_object($businessHour->open_time) ? $businessHour->open_time->format('H:i') : (string) $businessHour->open_time, 0, 5);
+        $branchClose = substr(is_object($businessHour->close_time) ? $businessHour->close_time->format('H:i') : (string) $businessHour->close_time, 0, 5);
+
+        if ($newStart < $branchOpen || $newEnd > $branchClose) {
+            return back()->with('error', 'The selected time slot is outside the branch business hours.');
+        }
+
+        // Verify Staff Schedule
+        $staffAvail = StaffAvailability::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('user_id', $appointment->staff_id)
+            ->where(function ($q) use ($dayOfWeekString, $dayOfWeekInt) {
+                $q->where('day_of_week', $dayOfWeekString)
+                  ->orWhere('day_of_week', (string) $dayOfWeekInt);
+            })
+            ->first();
+
+        if ($staffAvail) {
+            if (! $staffAvail->is_working) {
+                return back()->with('error', 'The assigned staff member is not working on this day.');
+            }
+            $sStart = $staffAvail->start_time ? substr(is_object($staffAvail->start_time) ? $staffAvail->start_time->format('H:i') : (string) $staffAvail->start_time, 0, 5) : $branchOpen;
+            $sEnd = $staffAvail->end_time ? substr(is_object($staffAvail->end_time) ? $staffAvail->end_time->format('H:i') : (string) $staffAvail->end_time, 0, 5) : $branchClose;
+            if ($newStart < $sStart || $newEnd > $sEnd) {
+                return back()->with('error', 'The selected time slot is outside the staff member\'s working hours.');
+            }
+        }
+
         try {
-            DB::transaction(function () use ($tenant, $appointment, $newDate, $newStart, $newEnd) {
-                $conflict = Appointment::query()
-                    ->where('tenant_id', $tenant->id)
-                    ->where('staff_id', $appointment->staff_id)
-                    ->where('date', $newDate)
-                    ->where('id', '!=', $appointment->id)
-                    ->whereIn('status', ['pending', 'confirmed'])
-                    ->where(function ($q) use ($newStart, $newEnd) {
-                        $q->where('start_time', '<', $newEnd)
-                          ->where('end_time', '>', $newStart);
-                    })
-                    ->lockForUpdate()
-                    ->exists();
+            $lockKey = "booking_lock:{$tenant->id}:{$appointment->staff_id}:{$newDate}";
+            Cache::lock($lockKey, 10)->block(5, function () use ($tenant, $appointment, $newDate, $newStart, $newEnd) {
+                DB::transaction(function () use ($tenant, $appointment, $newDate, $newStart, $newEnd) {
+                    $conflict = Appointment::query()
+                        ->where('tenant_id', $tenant->id)
+                        ->where('staff_id', $appointment->staff_id)
+                        ->where('date', $newDate)
+                        ->where('id', '!=', $appointment->id)
+                        ->whereIn('status', ['pending', 'confirmed'])
+                        ->where(function ($q) use ($newStart, $newEnd) {
+                            $q->where('start_time', '<', $newEnd)
+                              ->where('end_time', '>', $newStart);
+                        })
+                        ->lockForUpdate()
+                        ->exists();
 
-                if ($conflict) {
-                    throw new \RuntimeException('The selected slot is no longer available. Please select another slot.');
-                }
+                    if ($conflict) {
+                        throw new \RuntimeException('The selected slot is no longer available. Please select another slot.');
+                    }
 
-                $oldDate = $appointment->date;
-                $oldTime = $appointment->start_time;
+                    $oldDate = $appointment->date;
+                    $oldTime = $appointment->start_time;
 
-                $appointment->update([
-                    'date' => $newDate,
-                    'start_time' => $newStart,
-                    'end_time' => $newEnd,
-                    'status' => 'pending',
-                ]);
+                    $appointment->update([
+                        'date' => $newDate,
+                        'start_time' => $newStart,
+                        'end_time' => $newEnd,
+                        'status' => 'pending',
+                    ]);
 
-                $this->logAudit('guest_rescheduled_appointment', $appointment, [
-                    'tenant_id' => $tenant->id,
-                    'booking_reference' => $appointment->booking_reference,
-                    'from' => ['date' => $oldDate, 'start_time' => $oldTime],
-                    'to' => ['date' => $newDate, 'start_time' => $newStart],
-                ], 'appointment_management');
+                    $this->logAudit('guest_rescheduled_appointment', $appointment, [
+                        'tenant_id' => $tenant->id,
+                        'booking_reference' => $appointment->booking_reference,
+                        'from' => ['date' => $oldDate, 'start_time' => $oldTime],
+                        'to' => ['date' => $newDate, 'start_time' => $newStart],
+                    ], 'appointment_management');
+                });
             });
+        } catch (LockTimeoutException $e) {
+            return back()->with('error', 'This time slot is currently being processed by another customer. Please try again in a moment.');
+        } catch (QueryException $e) {
+            return back()->with('error', 'The selected slot is no longer available. Please select another slot.');
         } catch (\RuntimeException $e) {
             return back()->with('error', $e->getMessage());
         }
@@ -807,7 +955,7 @@ class PublicBookingController extends Controller
     }
 
     /**
-     * Generate iCalendar (.ics) format file for customer calendar import
+     * Generate iCalendar (.ics) format file for customer calendar import (IDOR protected)
      */
     public function downloadCalendar(Request $request, string $slug, string $reference): Response
     {
@@ -818,6 +966,27 @@ class PublicBookingController extends Controller
             ->where('booking_reference', $reference)
             ->with(['service', 'branch', 'staff'])
             ->firstOrFail();
+
+        $token = $request->query('token', $request->session()->get('booking.manage_' . $reference));
+        $sessionToken = $request->session()->get('booking.last_confirmed_token');
+        $currentUser = Auth::user();
+
+        $isAuthorized = false;
+        if (! empty($token) && hash_equals((string) $appointment->token, (string) $token)) {
+            $isAuthorized = true;
+        } elseif ($sessionToken && hash_equals((string) $appointment->token, (string) $sessionToken)) {
+            $isAuthorized = true;
+        } elseif ($currentUser && (int) $currentUser->tenant_id === (int) $tenant->id) {
+            if ($currentUser->role === 'customer' && (int) $appointment->customer_id === (int) $currentUser->customer?->id) {
+                $isAuthorized = true;
+            } elseif (in_array($currentUser->role, ['manager', 'staff'], true)) {
+                $isAuthorized = true;
+            }
+        }
+
+        if (! $isAuthorized) {
+            abort(403, 'Unauthorized calendar download access.');
+        }
 
         $dateFormatted = Carbon::parse($appointment->date)->format('Ymd');
         $startFormatted = str_replace(':', '', substr(is_object($appointment->start_time) ? $appointment->start_time->format('H:i:s') : (string) $appointment->start_time, 0, 5)) . '00';

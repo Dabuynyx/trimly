@@ -7,6 +7,7 @@ use App\Models\Branch;
 use App\Models\BusinessHour;
 use App\Models\Customer;
 use App\Models\Service;
+use App\Models\StaffAvailability;
 use App\Models\Tenant;
 use App\Models\TenantFeature;
 use App\Models\User;
@@ -193,5 +194,73 @@ class CustomerSelfServiceAndLookupTest extends TestCase
         $this->assertSame($newDate, is_object($this->appointment->date) ? $this->appointment->date->toDateString() : (string) $this->appointment->date);
         $this->assertStringStartsWith('14:00', (string) $this->appointment->start_time);
         $this->assertSame('14:30', substr((string) $this->appointment->end_time, 0, 5));
+    }
+
+    public function test_guest_cannot_reschedule_to_conflicting_slot(): void
+    {
+        $targetDate = Carbon::today()->addDays(3)->toDateString();
+
+        // Create an existing conflicting appointment for the same staff at 15:00-15:30
+        $otherCustomer = Customer::create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'Other Client',
+            'phone' => '+1 555-8888',
+            'status' => 'active',
+        ]);
+
+        Appointment::create([
+            'tenant_id' => $this->tenant->id,
+            'branch_id' => $this->branch->id,
+            'customer_id' => $otherCustomer->id,
+            'staff_id' => $this->staff->id,
+            'service_id' => $this->service->id,
+            'date' => $targetDate,
+            'start_time' => '15:00',
+            'end_time' => '15:30',
+            'status' => 'confirmed',
+        ]);
+
+        $response = $this->post("/booking/apex-barbers/manage/{$this->appointment->booking_reference}/reschedule", [
+            'token' => $this->appointment->token,
+            'date' => $targetDate,
+            'start_time' => '15:00',
+        ]);
+
+        $response->assertSessionHas('error');
+    }
+
+    public function test_guest_cannot_reschedule_outside_branch_hours(): void
+    {
+        $targetDate = Carbon::today()->addDays(3)->toDateString();
+
+        $response = $this->post("/booking/apex-barbers/manage/{$this->appointment->booking_reference}/reschedule", [
+            'token' => $this->appointment->token,
+            'date' => $targetDate,
+            'start_time' => '06:00', // Branch opens at 09:00
+        ]);
+
+        $response->assertSessionHas('error');
+    }
+
+    public function test_guest_cannot_reschedule_when_staff_is_not_working(): void
+    {
+        $targetDay = Carbon::today()->addDays(4);
+        $targetDate = $targetDay->toDateString();
+        $dayOfWeek = strtolower($targetDay->format('l'));
+
+        StaffAvailability::create([
+            'tenant_id' => $this->tenant->id,
+            'user_id' => $this->staff->id,
+            'day_of_week' => $dayOfWeek,
+            'is_working' => false,
+        ]);
+
+        $response = $this->post("/booking/apex-barbers/manage/{$this->appointment->booking_reference}/reschedule", [
+            'token' => $this->appointment->token,
+            'date' => $targetDate,
+            'start_time' => '11:00',
+        ]);
+
+        $response->assertSessionHas('error');
     }
 }

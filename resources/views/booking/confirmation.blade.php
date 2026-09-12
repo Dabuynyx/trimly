@@ -66,7 +66,7 @@
     </div>
 
     <div style="display:flex;flex-wrap:wrap;gap:12px;justify-content:center;margin-top:24px">
-        <a href="{{ route('booking.calendar', [$tenant->slug, $appointment->booking_reference]) }}" class="btn btn-secondary">
+        <a href="{{ route('booking.calendar', [$tenant->slug, $appointment->booking_reference, 'token' => $appointment->token]) }}" class="btn btn-secondary">
             📅 Add to Calendar (.ics)
         </a>
         <a href="{{ route('booking.manage', [$tenant->slug, $appointment->booking_reference, 'token' => $appointment->token]) }}" class="btn btn-secondary">

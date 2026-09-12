@@ -70,7 +70,7 @@
         </a>
 
         <div style="display:flex;gap:10px;align-items:center">
-            <a href="{{ route('booking.calendar', [$tenant->slug, $appointment->booking_reference]) }}" class="btn btn-secondary">
+            <a href="{{ route('booking.calendar', [$tenant->slug, $appointment->booking_reference, 'token' => $appointment->token]) }}" class="btn btn-secondary">
                 📅 Add to Calendar (.ics)
             </a>
 
