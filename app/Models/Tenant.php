@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\FeatureCatalog;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -33,25 +34,12 @@ class Tenant extends Model
     protected static function booted(): void
     {
         static::created(function (self $tenant) {
-            $features = [
-                'branches',
-                'customers',
-                'services',
-                'staff',
-                'appointments',
-                'online_booking',
-                'payments',
-                'reports',
-                'website',
-                'notifications',
-            ];
-
-            foreach ($features as $feature) {
+            foreach (FeatureCatalog::keys() as $feature) {
                 TenantFeature::firstOrCreate([
                     'tenant_id' => $tenant->id,
                     'feature' => $feature,
                 ], [
-                    'enabled' => true,
+                    'enabled' => FeatureCatalog::isDefaultEnabled($feature),
                 ]);
             }
         });
@@ -65,5 +53,38 @@ class Tenant extends Model
     public function users()
     {
         return $this->hasMany(User::class);
+    }
+
+    public function websiteSettings()
+    {
+        return $this->hasMany(WebsiteSetting::class);
+    }
+
+    public function settings()
+    {
+        return $this->hasMany(Setting::class);
+    }
+
+    public function getSetting(string $key, mixed $default = null): mixed
+    {
+        $setting = Setting::query()->where('tenant_id', $this->id)->where('key', $key)->first();
+        if ($setting !== null && $setting->value !== null && $setting->value !== '') {
+            return $setting->value;
+        }
+
+        if (is_array($this->settings) && array_key_exists($key, $this->settings)) {
+            return $this->settings[$key];
+        }
+
+        return $default;
+    }
+
+    public function hasFeature(string $feature): bool
+    {
+        return TenantFeature::query()
+            ->where('tenant_id', $this->id)
+            ->where('feature', $feature)
+            ->where('enabled', true)
+            ->exists();
     }
 }

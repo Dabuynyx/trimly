@@ -26,6 +26,7 @@
             <div>
                 <span style="color:var(--muted);font-size:12px;display:block">Price &amp; Duration</span>
                 <strong>${{ number_format($appointment->price_cents / 100, 2) }}</strong> <span style="font-size:12px;color:var(--muted)">({{ $appointment->service->duration_minutes }} min)</span>
+                <div style="font-size:11px;color:#059669;font-weight:600;margin-top:2px">Pay at shop upon arrival</div>
             </div>
             <div>
                 <span style="color:var(--muted);font-size:12px;display:block">Date</span>
@@ -52,8 +53,12 @@
                 <div style="font-size:12px;color:var(--muted)">{{ $appointment->customer->phone }}</div>
             </div>
             <div>
-                <span style="color:var(--muted);font-size:12px;display:block">Status</span>
+                <span style="color:var(--muted);font-size:12px;display:block">Appointment Status</span>
                 <span class="badge badge-confirmed">Confirmed</span>
+            </div>
+            <div>
+                <span style="color:var(--muted);font-size:12px;display:block">Payment Method</span>
+                <span style="font-size:13px;font-weight:600;color:#1e293b">Pay at Shop (Cash/Card)</span>
             </div>
         </div>
 

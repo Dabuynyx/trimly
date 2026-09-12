@@ -43,32 +43,84 @@ class Appointment extends Model
         return $ref;
     }
 
-    public function isPast(): bool
+    public function getStartDateTime(): Carbon
     {
         $dateStr = is_object($this->date) ? $this->date->format('Y-m-d') : (string) $this->date;
         $timeStr = is_object($this->start_time) ? $this->start_time->format('H:i') : substr((string) $this->start_time, 0, 5);
-        $appointmentDateTime = Carbon::parse($dateStr . ' ' . $timeStr);
-        return $appointmentDateTime->isPast();
+        return Carbon::parse($dateStr . ' ' . $timeStr);
     }
 
-    public function isCancellable(): bool
+    public function isPast(): bool
+    {
+        return $this->getStartDateTime()->isPast();
+    }
+
+    public function isCancellable(?string &$reason = null): bool
     {
         $statusVal = is_string($this->status) ? $this->status : $this->status->value;
         if (! in_array($statusVal, ['pending', 'confirmed'], true)) {
+            $reason = 'Only pending or confirmed appointments can be cancelled.';
             return false;
         }
 
-        return ! $this->isPast();
+        if ($this->isPast()) {
+            $reason = 'This appointment cannot be cancelled because it is in the past or has already concluded.';
+            return false;
+        }
+
+        $tenant = $this->tenant;
+        if ($tenant) {
+            $allowCancel = $tenant->getSetting('booking_allow_cancellation', '1');
+            if ($allowCancel === '0' || $allowCancel === false) {
+                $reason = 'Online cancellations are disabled by this barbershop. Please contact the shop directly.';
+                return false;
+            }
+
+            $minHours = (int) $tenant->getSetting('booking_min_cancellation_hours', '2');
+            if ($minHours > 0) {
+                $cutoff = Carbon::now()->addHours($minHours);
+                if ($this->getStartDateTime()->isBefore($cutoff)) {
+                    $reason = "Cancellations must be made at least {$minHours} hours in advance.";
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
-    public function isReschedulable(): bool
+    public function isReschedulable(?string &$reason = null): bool
     {
         $statusVal = is_string($this->status) ? $this->status : $this->status->value;
         if (! in_array($statusVal, ['pending', 'confirmed'], true)) {
+            $reason = 'Only pending or confirmed appointments can be rescheduled.';
             return false;
         }
 
-        return ! $this->isPast();
+        if ($this->isPast()) {
+            $reason = 'This appointment cannot be rescheduled because it is in the past or has already concluded.';
+            return false;
+        }
+
+        $tenant = $this->tenant;
+        if ($tenant) {
+            $allowReschedule = $tenant->getSetting('booking_allow_rescheduling', '1');
+            if ($allowReschedule === '0' || $allowReschedule === false) {
+                $reason = 'Online rescheduling is disabled by this barbershop. Please contact the shop directly.';
+                return false;
+            }
+
+            $minHours = (int) $tenant->getSetting('booking_min_rescheduling_hours', '2');
+            if ($minHours > 0) {
+                $cutoff = Carbon::now()->addHours($minHours);
+                if ($this->getStartDateTime()->isBefore($cutoff)) {
+                    $reason = "Rescheduling must be requested at least {$minHours} hours in advance.";
+                    return false;
+                }
+            }
+        }
+
+        return true;
     }
 
     public function tenant(): BelongsTo

@@ -61,5 +61,36 @@
             <button type="submit" class="btn btn-primary">Save Changes</button>
         </div>
     </form>
+
+    {{-- Privacy & Data Section --}}
+    <div style="border-top:1px solid var(--border);padding-top:24px;margin-top:32px">
+        <h3 style="font-size:16px;font-weight:750;margin-bottom:8px">Privacy &amp; Data Rights</h3>
+        <p style="font-size:13px;color:var(--muted);margin-bottom:18px">Export your appointment history and profile data, or permanently remove your customer account.</p>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;padding:16px;background:#f8fafc;border-radius:10px;border:1px solid var(--border);margin-bottom:16px">
+            <div>
+                <strong style="font-size:14px;display:block">Download Personal Data (GDPR)</strong>
+                <span style="font-size:12px;color:var(--muted)">Download a JSON archive of your appointments, waitlists, and contact profile.</span>
+            </div>
+            <a href="{{ route('customer.profile.export', $tenant->slug) }}" class="btn btn-secondary" style="min-height:36px;font-size:13px">
+                📥 Export JSON Data
+            </a>
+        </div>
+
+        <div style="padding:16px;background:#fff5f5;border-radius:10px;border:1px solid #fed7d7">
+            <strong style="font-size:14px;color:var(--danger);display:block;margin-bottom:4px">Delete Customer Account</strong>
+            <p style="font-size:12px;color:#742a2a;margin-bottom:14px">Permanently delete your login account and personal contact information. Active upcoming appointments will be cancelled.</p>
+            
+            <form method="POST" action="{{ route('customer.profile.delete', $tenant->slug) }}" onsubmit="return confirm('Are you absolutely sure you want to permanently delete your account? This action cannot be undone.');">
+                @csrf
+                <div style="display:flex;gap:10px;flex-wrap:wrap">
+                    <input type="password" name="confirm_password" required placeholder="Enter password to confirm" style="flex:1;min-width:200px;font-size:13px;padding:8px 12px;border:1px solid #feb2b2;border-radius:8px">
+                    <button type="submit" class="btn btn-secondary" style="background:#e53e3e;color:#ffffff;border:none;min-height:36px;font-size:13px">
+                        Permanently Delete Account
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
 </div>
 @endsection

@@ -132,6 +132,116 @@
                         </select>
                     </div>
                 </div>
+
+                <h2 style="margin-top:28px;padding-top:20px;border-top:1px solid #eef0f4">Customer Booking Policies</h2>
+                <p>Configure appointment rules, cancellation/rescheduling windows, and limits for customers.</p>
+
+                <div class="form-grid" style="margin-top:16px">
+                    <div class="field">
+                        <label for="booking_allow_cancellation">Allow Customer Cancellations</label>
+                        <select id="booking_allow_cancellation" name="booking_allow_cancellation">
+                            <option value="1" {{ (string) old('booking_allow_cancellation', $settings['booking_allow_cancellation'] ?? '1') === '1' ? 'selected' : '' }}>Allowed</option>
+                            <option value="0" {{ (string) old('booking_allow_cancellation', $settings['booking_allow_cancellation'] ?? '1') === '0' ? 'selected' : '' }}>Disabled</option>
+                        </select>
+                        <span class="field-hint">When disabled, customers cannot cancel appointments from the portal.</span>
+                    </div>
+
+                    <div class="field">
+                        <label for="booking_min_cancellation_hours">Min Cancellation Notice (hours)</label>
+                        <input
+                            id="booking_min_cancellation_hours"
+                            type="number"
+                            name="booking_min_cancellation_hours"
+                            min="0"
+                            max="720"
+                            value="{{ old('booking_min_cancellation_hours', $settings['booking_min_cancellation_hours'] ?? '2') }}"
+                        >
+                        <span class="field-hint">Hours before appointment time required to cancel (e.g. 2 hours).</span>
+                    </div>
+
+                    <div class="field">
+                        <label for="booking_allow_rescheduling">Allow Customer Rescheduling</label>
+                        <select id="booking_allow_rescheduling" name="booking_allow_rescheduling">
+                            <option value="1" {{ (string) old('booking_allow_rescheduling', $settings['booking_allow_rescheduling'] ?? '1') === '1' ? 'selected' : '' }}>Allowed</option>
+                            <option value="0" {{ (string) old('booking_allow_rescheduling', $settings['booking_allow_rescheduling'] ?? '1') === '0' ? 'selected' : '' }}>Disabled</option>
+                        </select>
+                        <span class="field-hint">When disabled, customers cannot reschedule appointments.</span>
+                    </div>
+
+                    <div class="field">
+                        <label for="booking_min_rescheduling_hours">Min Rescheduling Notice (hours)</label>
+                        <input
+                            id="booking_min_rescheduling_hours"
+                            type="number"
+                            name="booking_min_rescheduling_hours"
+                            min="0"
+                            max="720"
+                            value="{{ old('booking_min_rescheduling_hours', $settings['booking_min_rescheduling_hours'] ?? '2') }}"
+                        >
+                        <span class="field-hint">Hours before appointment time required to reschedule.</span>
+                    </div>
+
+                    <div class="field">
+                        <label for="booking_max_future_days">Booking Horizon (days in advance)</label>
+                        <input
+                            id="booking_max_future_days"
+                            type="number"
+                            name="booking_max_future_days"
+                            min="1"
+                            max="365"
+                            value="{{ old('booking_max_future_days', $settings['booking_max_future_days'] ?? '30') }}"
+                        >
+                        <span class="field-hint">Maximum number of days ahead customers are allowed to book (default 30).</span>
+                    </div>
+
+                    <div class="field">
+                        <label for="booking_allow_same_day">Allow Same-Day Bookings</label>
+                        <select id="booking_allow_same_day" name="booking_allow_same_day">
+                            <option value="1" {{ (string) old('booking_allow_same_day', $settings['booking_allow_same_day'] ?? '1') === '1' ? 'selected' : '' }}>Allowed</option>
+                            <option value="0" {{ (string) old('booking_allow_same_day', $settings['booking_allow_same_day'] ?? '1') === '0' ? 'selected' : '' }}>Disallowed (Next-day onward)</option>
+                        </select>
+                        <span class="field-hint">Control whether customers can book appointments for today.</span>
+                    </div>
+
+                    <div class="field">
+                        <label for="booking_lead_time_minutes">Lead Time Cutoff (minutes)</label>
+                        <input
+                            id="booking_lead_time_minutes"
+                            type="number"
+                            name="booking_lead_time_minutes"
+                            min="0"
+                            max="1440"
+                            value="{{ old('booking_lead_time_minutes', $settings['booking_lead_time_minutes'] ?? '30') }}"
+                        >
+                        <span class="field-hint">Minimum minutes between now and slot time (e.g. 30 min prevents last-minute walk-ins).</span>
+                    </div>
+
+                    <div class="field">
+                        <label for="booking_buffer_minutes">Appointment Buffer (minutes)</label>
+                        <input
+                            id="booking_buffer_minutes"
+                            type="number"
+                            name="booking_buffer_minutes"
+                            min="0"
+                            max="120"
+                            value="{{ old('booking_buffer_minutes', $settings['booking_buffer_minutes'] ?? '0') }}"
+                        >
+                        <span class="field-hint">Rest / cleanup time padded after each appointment before next slot.</span>
+                    </div>
+
+                    <div class="field">
+                        <label for="booking_max_upcoming_per_customer">Max Upcoming Bookings Per Customer</label>
+                        <input
+                            id="booking_max_upcoming_per_customer"
+                            type="number"
+                            name="booking_max_upcoming_per_customer"
+                            min="1"
+                            max="50"
+                            value="{{ old('booking_max_upcoming_per_customer', $settings['booking_max_upcoming_per_customer'] ?? '5') }}"
+                        >
+                        <span class="field-hint">Limit active upcoming bookings a single customer can have concurrently.</span>
+                    </div>
+                </div>
             </div>
 
             <div class="form-actions">
@@ -142,6 +252,7 @@
 
     <form method="POST" action="{{ route('settings.features.update') }}" id="features-form" style="margin-top:24px">
         @csrf
+        <input type="hidden" name="features_present" value="1">
         <section class="panel branch-form-card" id="features">
             <div class="form-section">
                 <h2>Features</h2>
@@ -150,8 +261,9 @@
                 <div style="display:flex;flex-direction:column;gap:16px;margin-top:16px">
                     @foreach ($availableFeatures as $key => $label)
                         @php
-                            $feature = $features->get($key);
-                            $isEnabled = old('features.' . $key, $feature?->enabled ?? true);
+                            $isEnabled = old('features_present')
+                                ? in_array($key, old('features', []), true)
+                                : ($features->get($key)?->enabled ?? true);
                         @endphp
                         <div style="display:flex;align-items:center;justify-content:space-between;padding:16px 20px;background:#fafbfc;border-radius:10px;border:1px solid #eef0f4">
                             <div>
@@ -159,7 +271,7 @@
                                 <div style="font-size:12px;color:#6f7487;margin-top:2px">{{ ucfirst(str_replace('_', ' ', $key)) }}</div>
                             </div>
                             <label class="switch" style="position:relative;display:inline-block;width:44px;height:24px;cursor:pointer">
-                                <input type="checkbox" name="features[{{ $key }}]" value="1" {{ $isEnabled ? 'checked' : '' }} style="opacity:0;width:0;height:0">
+                                <input type="checkbox" name="features[]" value="{{ $key }}" {{ $isEnabled ? 'checked' : '' }} style="opacity:0;width:0;height:0">
                                 <span style="position:absolute;top:0;left:0;right:0;bottom:0;background-color:#e7e8ef;border-radius:24px;transition:.3s"></span>
                                 <span style="position:absolute;top:2px;left:2px;width:20px;height:20px;background-color:white;border-radius:50%;transition:.3s;box-shadow:0 1px 3px rgba(0,0,0,.15)"></span>
                             </label>

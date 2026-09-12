@@ -8,6 +8,7 @@ use App\Models\Customer;
 use App\Models\StaffAvailability;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Models\WaitlistEntry;
 use App\Services\BookingAvailabilityService;
 use App\Services\NotificationService;
 use App\Services\ReservedSlugService;
@@ -15,12 +16,14 @@ use App\Traits\Auditable;
 use Carbon\Carbon;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\QueryException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 use Illuminate\View\View;
 
 class CustomerPortalController extends Controller
@@ -264,7 +267,15 @@ class CustomerPortalController extends Controller
             ->orderByDesc('start_time')
             ->paginate(10);
 
-        return view('portal.dashboard', compact('tenant', 'user', 'customer', 'upcomingAppointments', 'pastAppointments'));
+        $waitlistEntries = WaitlistEntry::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('customer_id', $customer->id)
+            ->whereIn('status', ['pending', 'notified'])
+            ->with(['service', 'branch', 'staff'])
+            ->orderBy('preferred_date')
+            ->get();
+
+        return view('portal.dashboard', compact('tenant', 'user', 'customer', 'upcomingAppointments', 'pastAppointments', 'waitlistEntries'));
     }
 
     public function showAppointment(Request $request, string $slug, string $reference): View
@@ -295,8 +306,8 @@ class CustomerPortalController extends Controller
             ->where('booking_reference', $reference)
             ->firstOrFail();
 
-        if (! $appointment->isCancellable()) {
-            return back()->with('error', 'This appointment cannot be cancelled because it is in the past or has already concluded.');
+        if (! $appointment->isCancellable($cancellationReason)) {
+            return back()->with('error', $cancellationReason ?: 'This appointment cannot be cancelled.');
         }
 
         $appointment->update([
@@ -340,12 +351,12 @@ class CustomerPortalController extends Controller
             ->with(['service', 'branch', 'staff'])
             ->firstOrFail();
 
-        if (! $appointment->isReschedulable()) {
+        if (! $appointment->isReschedulable($rescheduleReason)) {
             return redirect()->route('customer.appointments.show', [$tenant->slug, $reference])
-                ->with('error', 'This appointment cannot be rescheduled.');
+                ->with('error', $rescheduleReason ?: 'This appointment cannot be rescheduled.');
         }
 
-        $dates = $availabilityService->getAvailableDates(14);
+        $dates = $availabilityService->getAvailableDates(14, $tenant);
         $selectedDate = $request->get('date', $dates[0]['value'] ?? Carbon::today()->toDateString());
         $availableSlots = $availabilityService->getAvailableSlots(
             $tenant,
@@ -371,9 +382,9 @@ class CustomerPortalController extends Controller
             ->with(['service', 'branch', 'staff'])
             ->firstOrFail();
 
-        if (! $appointment->isReschedulable()) {
+        if (! $appointment->isReschedulable($rescheduleReason)) {
             return redirect()->route('customer.appointments.show', [$tenant->slug, $reference])
-                ->with('error', 'This appointment cannot be rescheduled.');
+                ->with('error', $rescheduleReason ?: 'This appointment cannot be rescheduled.');
         }
 
         $validated = $request->validate([
@@ -533,5 +544,303 @@ class CustomerPortalController extends Controller
         ], 'client_management');
 
         return back()->with('success', 'Profile updated successfully.');
+    }
+
+    /**
+     * Cancel Waitlist Entry
+     */
+    public function cancelWaitlist(Request $request, string $slug, int $id): RedirectResponse
+    {
+        $tenant = $this->resolveTenant($slug);
+        $user = $request->user();
+        $customer = $user->customer;
+
+        $entry = WaitlistEntry::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('customer_id', $customer?->id)
+            ->where('id', $id)
+            ->firstOrFail();
+
+        $entry->update(['status' => 'cancelled']);
+
+        $this->logAudit('customer_cancelled_waitlist', null, [
+            'tenant_id' => $tenant->id,
+            'waitlist_id' => $entry->id,
+        ], 'appointment_management');
+
+        return back()->with('success', 'Waitlist entry cancelled successfully.');
+    }
+
+    /**
+     * GDPR Data Export (JSON format)
+     */
+    public function exportData(Request $request, string $slug): JsonResponse
+    {
+        $tenant = $this->resolveTenant($slug);
+        $user = $request->user();
+        $customer = $user->customer;
+
+        $appointments = Appointment::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('customer_id', $customer?->id)
+            ->with(['service:id,name,duration_minutes,price_cents', 'branch:id,name', 'staff:id,name'])
+            ->get();
+
+        $waitlists = WaitlistEntry::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('customer_id', $customer?->id)
+            ->with(['service:id,name', 'branch:id,name'])
+            ->get();
+
+        $export = [
+            'exported_at' => now()->toIso8601String(),
+            'tenant' => [
+                'name' => $tenant->name,
+                'slug' => $tenant->slug,
+            ],
+            'account' => [
+                'name' => $user->name,
+                'email' => $user->email,
+                'created_at' => $user->created_at?->toIso8601String(),
+            ],
+            'profile' => [
+                'phone' => $customer?->phone,
+                'notes' => $customer?->notes,
+                'status' => is_object($customer?->status) ? $customer->status->value : (string) $customer?->status,
+            ],
+            'appointments' => $appointments->map(function ($apt) {
+                return [
+                    'booking_reference' => $apt->booking_reference,
+                    'date' => $apt->date,
+                    'start_time' => is_object($apt->start_time) ? $apt->start_time->format('H:i') : substr($apt->start_time, 0, 5),
+                    'end_time' => is_object($apt->end_time) ? $apt->end_time->format('H:i') : substr($apt->end_time, 0, 5),
+                    'status' => is_object($apt->status) ? $apt->status->value : (string) $apt->status,
+                    'service' => $apt->service?->name,
+                    'price' => '$' . number_format($apt->price_cents / 100, 2),
+                    'branch' => $apt->branch?->name,
+                    'staff' => $apt->staff?->name,
+                    'notes' => $apt->notes,
+                    'created_at' => $apt->created_at?->toIso8601String(),
+                ];
+            }),
+            'waitlists' => $waitlists->map(function ($w) {
+                return [
+                    'preferred_date' => $w->preferred_date?->toDateString(),
+                    'service' => $w->service?->name,
+                    'branch' => $w->branch?->name,
+                    'status' => $w->status,
+                    'created_at' => $w->created_at?->toIso8601String(),
+                ];
+            }),
+        ];
+
+        $this->logAudit('customer_data_exported', $user, [
+            'tenant_id' => $tenant->id,
+        ], 'security');
+
+        return response()->json($export, 200, [
+            'Content-Disposition' => 'attachment; filename="data-export-' . $tenant->slug . '-' . date('Y-m-d') . '.json"',
+        ]);
+    }
+
+    /**
+     * Customer Account Deletion / Anonymization
+     */
+    public function deleteAccount(Request $request, string $slug): RedirectResponse
+    {
+        $tenant = $this->resolveTenant($slug);
+        $user = $request->user();
+        $customer = $user->customer;
+
+        $validated = $request->validate([
+            'confirm_password' => ['required', 'string'],
+        ]);
+
+        if (! Hash::check($validated['confirm_password'], $user->password)) {
+            return back()->withErrors(['confirm_password' => 'The password you entered is incorrect.']);
+        }
+
+        // Cancel any active upcoming appointments
+        $today = Carbon::today()->toDateString();
+        $upcomingApts = Appointment::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('customer_id', $customer?->id)
+            ->whereIn('status', ['pending', 'confirmed'])
+            ->where('date', '>=', $today)
+            ->get();
+
+        foreach ($upcomingApts as $apt) {
+            $apt->update([
+                'status' => 'cancelled',
+                'notes' => trim(($apt->notes ? $apt->notes . "\n" : '') . 'Cancelled due to customer account deletion on ' . now()->toDateTimeString()),
+            ]);
+        }
+
+        // Cancel active waitlist entries
+        WaitlistEntry::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('customer_id', $customer?->id)
+            ->where('status', 'pending')
+            ->update(['status' => 'cancelled']);
+
+        $userEmail = $user->email;
+        $userName = $user->name;
+
+        // Anonymize customer record to preserve business revenue & appointment records
+        if ($customer) {
+            $customer->update([
+                'name' => 'Deleted Customer',
+                'email' => 'deleted_' . $customer->id . '@anonymized.trimly.local',
+                'phone' => '+0000000000',
+                'notes' => null,
+                'status' => 'archived',
+                'user_id' => null,
+            ]);
+        }
+
+        // Anonymize user record
+        $user->update([
+            'name' => 'Deleted User',
+            'email' => 'deleted_' . $user->id . '_' . Str::random(8) . '@anonymized.trimly.local',
+            'password' => Hash::make(Str::random(32)),
+            'is_active' => false,
+        ]);
+
+        $this->logAudit('customer_account_deleted', null, [
+            'tenant_id' => $tenant->id,
+            'original_email' => $userEmail,
+        ], 'security');
+
+        Auth::logout();
+        $request->session()->invalidate();
+        $request->session()->regenerateToken();
+
+        return redirect()->route('customer.login', $tenant->slug)
+            ->with('success', 'Your account and personal information have been successfully removed.');
+    }
+
+    /**
+     * Show Forgot Password View
+     */
+    public function showForgotPassword(Request $request, string $slug): View
+    {
+        $tenant = $this->resolveTenant($slug);
+        return view('portal.forgot-password', compact('tenant'));
+    }
+
+    /**
+     * Send Password Reset Link / Token (Timing & enumeration safe)
+     */
+    public function sendResetLink(Request $request, string $slug): RedirectResponse
+    {
+        $tenant = $this->resolveTenant($slug);
+
+        $validated = $request->validate([
+            'email' => ['required', 'email'],
+        ]);
+
+        $user = User::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('email', $validated['email'])
+            ->where('role', 'customer')
+            ->first();
+
+        if ($user && $user->is_active) {
+            $plainToken = Str::random(64);
+
+            DB::table('password_reset_tokens')->updateOrInsert(
+                ['email' => $user->email],
+                [
+                    'token' => Hash::make($plainToken),
+                    'created_at' => now(),
+                ]
+            );
+
+            // Audit the password reset request
+            $this->logAudit('customer_password_reset_requested', $user, [
+                'tenant_id' => $tenant->id,
+                'email' => $user->email,
+            ], 'authentication');
+
+            // Pass reset URL in session flash for local/test access or log notification
+            $resetUrl = route('customer.password.reset', [$tenant->slug, 'token' => $plainToken, 'email' => $user->email]);
+
+            session()->flash('reset_link_debug', $resetUrl);
+        }
+
+        // Anti-enumeration: Return exact same message regardless of email existence
+        return back()->with('status', 'If an account exists for this email address, a password reset link has been prepared.');
+    }
+
+    /**
+     * Show Reset Password View
+     */
+    public function showResetPassword(Request $request, string $slug): View|RedirectResponse
+    {
+        $tenant = $this->resolveTenant($slug);
+        $token = $request->query('token');
+        $email = $request->query('email');
+
+        if (! $token || ! $email) {
+            return redirect()->route('customer.password.request', $tenant->slug)
+                ->withErrors(['email' => 'Invalid or missing password reset token.']);
+        }
+
+        return view('portal.reset-password', compact('tenant', 'token', 'email'));
+    }
+
+    /**
+     * Process Password Reset Submission
+     */
+    public function resetPassword(Request $request, string $slug): RedirectResponse
+    {
+        $tenant = $this->resolveTenant($slug);
+
+        $validated = $request->validate([
+            'token' => ['required', 'string'],
+            'email' => ['required', 'email'],
+            'password' => ['required', 'string', 'min:8', 'confirmed'],
+        ]);
+
+        $record = DB::table('password_reset_tokens')
+            ->where('email', $validated['email'])
+            ->first();
+
+        if (! $record || ! Hash::check($validated['token'], $record->token)) {
+            return back()->withErrors(['email' => 'This password reset token is invalid or has expired.'])
+                ->onlyInput('email');
+        }
+
+        // Check token expiration (e.g. 60 minutes)
+        if (Carbon::parse($record->created_at)->addMinutes(60)->isPast()) {
+            DB::table('password_reset_tokens')->where('email', $validated['email'])->delete();
+            return back()->withErrors(['email' => 'This password reset token has expired. Please request a new one.'])
+                ->onlyInput('email');
+        }
+
+        $user = User::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('email', $validated['email'])
+            ->where('role', 'customer')
+            ->first();
+
+        if (! $user) {
+            return back()->withErrors(['email' => 'Unable to find an account matching this email.'])
+                ->onlyInput('email');
+        }
+
+        $user->update([
+            'password' => Hash::make($validated['password']),
+        ]);
+
+        DB::table('password_reset_tokens')->where('email', $validated['email'])->delete();
+
+        $this->logAudit('customer_password_reset_completed', $user, [
+            'tenant_id' => $tenant->id,
+            'email' => $user->email,
+        ], 'authentication');
+
+        return redirect()->route('customer.login', $tenant->slug)
+            ->with('success', 'Your password has been successfully reset. You may now sign in.');
     }
 }

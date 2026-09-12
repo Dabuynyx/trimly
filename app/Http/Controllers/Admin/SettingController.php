@@ -7,6 +7,7 @@ use App\Http\Requests\SettingUpdateRequest;
 use App\Models\Branch;
 use App\Models\Setting;
 use App\Models\TenantFeature;
+use App\Services\FeatureCatalog;
 use App\Traits\Auditable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -37,18 +38,7 @@ class SettingController extends Controller
             ->get()
             ->keyBy('feature');
 
-        $availableFeatures = [
-            'branches' => 'Branches',
-            'customers' => 'Customers',
-            'services' => 'Services',
-            'staff' => 'Staff',
-            'appointments' => 'Appointments',
-            'online_booking' => 'Online Booking',
-            'payments' => 'Payments',
-            'reports' => 'Reports',
-            'website' => 'Website',
-            'notifications' => 'Notifications',
-        ];
+        $availableFeatures = FeatureCatalog::names();
 
         return view('settings.index', compact('settings', 'branches', 'features', 'availableFeatures'));
     }
@@ -59,6 +49,12 @@ class SettingController extends Controller
 
         $tenantId = auth()->user()->tenant_id;
 
+        $oldSettings = Setting::query()
+            ->where('tenant_id', $tenantId)
+            ->get()
+            ->pluck('value', 'key')
+            ->toArray();
+
         $data = $request->validated();
 
         foreach ($data as $key => $value) {
@@ -68,7 +64,11 @@ class SettingController extends Controller
             );
         }
 
-        $this->logAudit('settings_updated', null, ['keys' => array_keys($data)]);
+        $this->logAudit('settings_updated', null, [
+            'keys' => array_keys($data),
+            'before' => $oldSettings,
+            'after' => $data,
+        ]);
 
         return redirect()
             ->route('settings.index')
@@ -80,25 +80,21 @@ class SettingController extends Controller
         $this->authorize('updateSettings', Setting::class);
 
         $validated = $request->validate([
-            'features' => ['required', 'array'],
-            'features.*' => ['string', 'in:branches,customers,services,staff,appointments,online_booking,payments,reports,website,notifications'],
+            'features' => ['nullable', 'array'],
+            'features.*' => ['string', FeatureCatalog::validationRule()],
         ]);
 
         $tenantId = auth()->user()->tenant_id;
-        $requestedFeatures = $validated['features'];
+        $selectedFeatures = array_unique($validated['features'] ?? []);
 
-        TenantFeature::query()
-            ->where('tenant_id', $tenantId)
-            ->update(['enabled' => false]);
-
-        foreach ($requestedFeatures as $feature) {
+        foreach (FeatureCatalog::keys() as $feature) {
             TenantFeature::updateOrCreate(
                 ['tenant_id' => $tenantId, 'feature' => $feature],
-                ['enabled' => true]
+                ['enabled' => in_array($feature, $selectedFeatures, true)]
             );
         }
 
-        $this->logAudit('features_updated', null, ['features' => $requestedFeatures]);
+        $this->logAudit('features_updated', null, ['features' => $selectedFeatures]);
 
         return redirect()
             ->route('settings.index')

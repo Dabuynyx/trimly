@@ -15,14 +15,23 @@ use Illuminate\Support\Collection;
 class BookingAvailabilityService
 {
     /**
-     * Get available booking dates for tenant (e.g. next 14 days).
+     * Get available booking dates for tenant (e.g. next N days, up to max booking horizon).
      */
-    public function getAvailableDates(int $days = 14): array
+    public function getAvailableDates(int $days = 14, ?Tenant $tenant = null): array
     {
+        if ($tenant) {
+            $maxFutureDays = (int) $tenant->getSetting('booking_max_future_days', 30);
+            $allowSameDay = (bool) $tenant->getSetting('booking_allow_same_day', true);
+            $days = min($days, $maxFutureDays);
+        } else {
+            $allowSameDay = true;
+        }
+
         $dates = [];
         $today = Carbon::today();
+        $startOffset = $allowSameDay ? 0 : 1;
 
-        for ($i = 0; $i < $days; $i++) {
+        for ($i = $startOffset; $i < ($days + $startOffset); $i++) {
             $d = $today->copy()->addDays($i);
             $dates[] = [
                 'value' => $d->toDateString(),
@@ -43,6 +52,18 @@ class BookingAvailabilityService
         $today = Carbon::today();
 
         if ($targetDate->isBefore($today)) {
+            return [];
+        }
+
+        // Enforce same-day policy
+        $allowSameDay = (bool) $tenant->getSetting('booking_allow_same_day', true);
+        if ($targetDate->isSameDay($today) && ! $allowSameDay) {
+            return [];
+        }
+
+        // Enforce max future days policy
+        $maxFutureDays = (int) $tenant->getSetting('booking_max_future_days', 30);
+        if ($today->diffInDays($targetDate, false) > $maxFutureDays) {
             return [];
         }
 
@@ -73,6 +94,8 @@ class BookingAvailabilityService
         $branchOpen = Carbon::createFromFormat('H:i', $openTimeStr);
         $branchClose = Carbon::createFromFormat('H:i', $closeTimeStr);
         $duration = (int) max(15, $service->duration_minutes);
+        $bufferMinutes = (int) $tenant->getSetting('booking_buffer_minutes', 0);
+        $leadTimeMinutes = (int) $tenant->getSetting('booking_lead_time_minutes', 30);
 
         // 2. Resolve Eligible Staff
         $staffQuery = User::query()
@@ -116,19 +139,22 @@ class BookingAvailabilityService
         $slots = [];
         $current = $branchOpen->copy();
         $isToday = $targetDate->isSameDay($today);
-        $currentTimeStr = Carbon::now()->format('H:i');
+        $cutoffTime = Carbon::now()->addMinutes($leadTimeMinutes);
 
         while ($current->copy()->addMinutes($duration) <= $branchClose) {
             $slotStart = $current->format('H:i');
             $slotEnd = $current->copy()->addMinutes($duration)->format('H:i');
 
-            // Skip past slots if target date is today
-            if ($isToday && $slotStart <= $currentTimeStr) {
-                $current->addMinutes(30);
-                continue;
+            // Skip past slots or slots violating lead time if target date is today
+            if ($isToday) {
+                $slotDateTime = Carbon::createFromFormat('H:i', $slotStart);
+                if ($slotDateTime <= $cutoffTime) {
+                    $current->addMinutes(30);
+                    continue;
+                }
             }
 
-            // Check if AT LEAST ONE eligible staff member is available for this slot
+            // Check if AT LEAST ONE eligible staff member is available for this slot (considering buffer)
             $availableStaff = $this->findStaffForSlot(
                 $staffMembers,
                 $staffAvailabilities,
@@ -136,7 +162,8 @@ class BookingAvailabilityService
                 $slotStart,
                 $slotEnd,
                 $branchOpen->format('H:i'),
-                $branchClose->format('H:i')
+                $branchClose->format('H:i'),
+                $bufferMinutes
             );
 
             if ($availableStaff !== null) {
@@ -164,7 +191,8 @@ class BookingAvailabilityService
         string $slotStart,
         string $slotEnd,
         string $defaultOpen,
-        string $defaultClose
+        string $defaultClose,
+        int $bufferMinutes = 0
     ): ?User {
         foreach ($staffMembers as $staff) {
             $availability = $staffAvailabilities->get($staff->id);
@@ -182,8 +210,8 @@ class BookingAvailabilityService
                 }
             }
 
-            // Check appointment collisions
-            $hasConflict = $bookedAppointments->contains(function ($apt) use ($staff, $slotStart, $slotEnd) {
+            // Check appointment collisions including buffer padding
+            $hasConflict = $bookedAppointments->contains(function ($apt) use ($staff, $slotStart, $slotEnd, $bufferMinutes) {
                 if ((int) $apt->staff_id !== (int) $staff->id) {
                     return false;
                 }
@@ -191,7 +219,14 @@ class BookingAvailabilityService
                 $aptStart = is_object($apt->start_time) ? $apt->start_time->format('H:i') : substr((string) $apt->start_time, 0, 5);
                 $aptEnd = is_object($apt->end_time) ? $apt->end_time->format('H:i') : substr((string) $apt->end_time, 0, 5);
 
-                return $aptStart < $slotEnd && $aptEnd > $slotStart;
+                // If buffer is configured, pad existing appointment end
+                if ($bufferMinutes > 0) {
+                    $aptEndBuffered = Carbon::createFromFormat('H:i', $aptEnd)->addMinutes($bufferMinutes)->format('H:i');
+                } else {
+                    $aptEndBuffered = $aptEnd;
+                }
+
+                return $aptStart < $slotEnd && $aptEndBuffered > $slotStart;
             });
 
             if (! $hasConflict) {

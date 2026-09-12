@@ -74,8 +74,43 @@
     @endforelse
 </div>
 
+{{-- Active Waitlists Section --}}
+@if($waitlistEntries->isNotEmpty())
+    <div class="card" style="margin-top:24px">
+        <h2 style="font-size:18px;font-weight:750;margin-bottom:16px;display:flex;align-items:center;gap:8px">
+            ⏳ Active Waitlist Requests
+            <span style="font-size:12px;font-weight:700;padding:2px 8px;background:#fef3c7;color:#92400e;border-radius:12px">
+                {{ $waitlistEntries->count() }}
+            </span>
+        </h2>
+
+        @foreach ($waitlistEntries as $entry)
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;padding:14px;border:1px solid var(--border);border-radius:10px;margin-bottom:10px;background:#fffbeb">
+                <div>
+                    <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
+                        <strong style="font-size:14px">{{ $entry->service->name }}</strong>
+                        <span class="badge" style="background:#fef3c7;color:#92400e;border:1px solid #fde68a">{{ ucfirst($entry->status) }}</span>
+                    </div>
+                    <div style="font-size:12px;color:var(--muted)">
+                        Preferred Date: <strong>{{ \Carbon\Carbon::parse($entry->preferred_date)->format('l, F j, Y') }}</strong> &middot; {{ $entry->branch->name }} @if($entry->staff) &middot; Barber: {{ $entry->staff->name }} @endif
+                    </div>
+                </div>
+
+                <div>
+                    <form method="POST" action="{{ route('customer.waitlist.cancel', [$tenant->slug, $entry->id]) }}" onsubmit="return confirm('Remove yourself from this waitlist?');">
+                        @csrf
+                        <button type="submit" class="btn btn-secondary" style="min-height:32px;padding:4px 10px;font-size:12px;color:var(--danger);border-color:#fecaca">
+                            Leave Waitlist
+                        </button>
+                    </form>
+                </div>
+            </div>
+        @endforeach
+    </div>
+@endif
+
 {{-- Past / Concluded Appointments Section --}}
-<div class="card">
+<div class="card" style="margin-top:24px">
     <h2 style="font-size:18px;font-weight:750;margin-bottom:16px">
         History &amp; Past Appointments
     </h2>
@@ -96,12 +131,13 @@
                 </div>
                 <div style="font-size:12px;color:var(--muted)">
                     {{ \Carbon\Carbon::parse($apt->date)->format('M j, Y') }} at {{ is_object($apt->start_time) ? $apt->start_time->format('H:i') : substr($apt->start_time, 0, 5) }} &middot; Ref: <span style="font-family:monospace">{{ $apt->booking_reference }}</span> &middot; {{ $apt->branch->name }} &middot; {{ $apt->staff ? $apt->staff->name : 'Staff' }}
+                    <span style="display:block;margin-top:2px;color:#059669;font-weight:600">Payment: ${{ number_format($apt->price_cents / 100, 2) }} (Pay at shop upon arrival)</span>
                 </div>
             </div>
 
             <div>
-                <a href="{{ route('booking.index', $tenant->slug) }}" class="btn btn-secondary" style="min-height:32px;padding:4px 10px;font-size:12px">
-                    Rebook Service
+                <a href="{{ route('booking.index', [$tenant->slug, 'branch_id' => $apt->branch_id]) }}" class="btn btn-secondary" style="min-height:32px;padding:4px 10px;font-size:12px">
+                    Rebook Service &rarr;
                 </a>
             </div>
         </div>

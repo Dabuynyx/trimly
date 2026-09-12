@@ -30,13 +30,19 @@
             <input id="password" type="password" name="password" required placeholder="••••••••">
         </div>
 
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:24px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
             <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);cursor:pointer">
                 <input type="checkbox" name="remember" {{ old('remember') ? 'checked' : '' }}>
                 Remember me
             </label>
-            <a href="{{ route('booking.lookup', $tenant->slug) }}" style="font-size:13px;color:var(--primary);text-decoration:none;font-weight:600">
-                Find guest booking &rarr;
+            <a href="{{ route('customer.password.request', $tenant->slug) }}" style="font-size:13px;color:var(--primary);text-decoration:none;font-weight:600">
+                Forgot password?
+            </a>
+        </div>
+
+        <div style="text-align:right;margin-bottom:20px">
+            <a href="{{ route('booking.lookup', $tenant->slug) }}" style="font-size:12px;color:var(--muted);text-decoration:none">
+                Looking for a guest appointment? Find lookup &rarr;
             </a>
         </div>
 

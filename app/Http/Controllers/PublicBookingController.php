@@ -10,6 +10,7 @@ use App\Models\Service;
 use App\Models\StaffAvailability;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Models\WaitlistEntry;
 use App\Services\BookingAvailabilityService;
 use App\Services\NotificationService;
 use App\Services\ReservedSlugService;
@@ -226,12 +227,12 @@ class PublicBookingController extends Controller
             ->where('is_active', true)
             ->firstOrFail();
 
-        $dates = $this->availabilityService->getAvailableDates(14);
+        $dates = $this->availabilityService->getAvailableDates(14, $tenant);
         $selectedDate = $request->get('date', $dates[0]['value'] ?? Carbon::today()->toDateString());
 
         // Validate selected date is within allowed range and not in past
         if (Carbon::parse($selectedDate)->isBefore(Carbon::today())) {
-            $selectedDate = Carbon::today()->toDateString();
+            $selectedDate = $dates[0]['value'] ?? Carbon::today()->toDateString();
         }
 
         $availableSlots = $this->availabilityService->getAvailableSlots(
@@ -355,13 +356,62 @@ class PublicBookingController extends Controller
             ->where('is_active', true)
             ->firstOrFail();
 
-        // Prevent booking past time
-        if ($date === Carbon::today()->toDateString() && $startTime <= Carbon::now()->format('H:i')) {
+        $targetDate = Carbon::parse($date)->startOfDay();
+        $today = Carbon::today();
+
+        // 1. Enforce same-day policy
+        $allowSameDay = (bool) $tenant->getSetting('booking_allow_same_day', true);
+        if ($targetDate->isSameDay($today) && ! $allowSameDay) {
             return redirect()->route('booking.datetime', $slug)
-                ->withErrors(['start_time' => 'The selected slot is in the past. Please choose an upcoming time.']);
+                ->withErrors(['start_time' => 'Same-day bookings are not allowed for this barbershop. Please choose a future date.']);
         }
 
-        $targetDate = Carbon::parse($date);
+        // 2. Enforce max future days policy
+        $maxFutureDays = (int) $tenant->getSetting('booking_max_future_days', 30);
+        if ($today->diffInDays($targetDate, false) > $maxFutureDays) {
+            return redirect()->route('booking.datetime', $slug)
+                ->withErrors(['start_time' => "Appointments cannot be booked more than {$maxFutureDays} days in advance."]);
+        }
+
+        // 3. Prevent booking past time or violating lead time
+        $leadTimeMinutes = (int) $tenant->getSetting('booking_lead_time_minutes', 30);
+        if ($date === $today->toDateString()) {
+            $slotDateTime = Carbon::createFromFormat('H:i', $startTime);
+            $cutoffTime = Carbon::now()->addMinutes($leadTimeMinutes);
+            if ($slotDateTime <= $cutoffTime) {
+                return redirect()->route('booking.datetime', $slug)
+                    ->withErrors(['start_time' => "Appointments must be booked at least {$leadTimeMinutes} minutes in advance."]);
+            }
+        }
+
+        // 4. Enforce max upcoming bookings limit per customer
+        $maxUpcoming = (int) $tenant->getSetting('booking_max_upcoming_per_customer', 5);
+        $customerPhone = $validated['customer_phone'];
+        $customerEmail = $validated['customer_email'] ?? null;
+        $existingCustomer = Customer::query()
+            ->where('tenant_id', $tenant->id)
+            ->where(function ($q) use ($customerPhone, $customerEmail) {
+                $q->where('phone', $customerPhone);
+                if ($customerEmail) {
+                    $q->orWhere('email', $customerEmail);
+                }
+            })
+            ->first();
+
+        if ($existingCustomer) {
+            $upcomingCount = Appointment::query()
+                ->where('tenant_id', $tenant->id)
+                ->where('customer_id', $existingCustomer->id)
+                ->whereIn('status', ['pending', 'confirmed'])
+                ->where('date', '>=', $today->toDateString())
+                ->count();
+
+            if ($upcomingCount >= $maxUpcoming) {
+                return redirect()->route('booking.details', $slug)
+                    ->withErrors(['customer_phone' => "You have reached the limit of {$maxUpcoming} active upcoming appointments. Please manage your existing appointments."]);
+            }
+        }
+
         $dayOfWeekString = strtolower($targetDate->format('l'));
         $dayOfWeekInt = $targetDate->dayOfWeek;
 
@@ -391,6 +441,8 @@ class PublicBookingController extends Controller
             return redirect()->route('booking.datetime', $slug)
                 ->withErrors(['start_time' => 'The selected time slot is outside the branch business hours.']);
         }
+
+        $bufferMinutes = (int) $tenant->getSetting('booking_buffer_minutes', 0);
 
         $lockKey = $staffId
             ? "booking_lock:{$tenant->id}:{$staffId}:{$date}"
@@ -750,8 +802,8 @@ class PublicBookingController extends Controller
             abort(403, 'Unauthorized cancellation access.');
         }
 
-        if (! $appointment->isCancellable()) {
-            return back()->with('error', 'This appointment cannot be cancelled because it is in the past or has already concluded.');
+        if (! $appointment->isCancellable($cancellationReason)) {
+            return back()->with('error', $cancellationReason ?: 'This appointment cannot be cancelled.');
         }
 
         $appointment->update([
@@ -798,12 +850,12 @@ class PublicBookingController extends Controller
             abort(403, 'Unauthorized rescheduling access.');
         }
 
-        if (! $appointment->isReschedulable()) {
+        if (! $appointment->isReschedulable($rescheduleReason)) {
             return redirect()->route('booking.manage', ['tenant' => $slug, 'reference' => $reference, 'token' => $token])
-                ->with('error', 'This appointment cannot be rescheduled.');
+                ->with('error', $rescheduleReason ?: 'This appointment cannot be rescheduled.');
         }
 
-        $dates = $this->availabilityService->getAvailableDates(14);
+        $dates = $this->availabilityService->getAvailableDates(14, $tenant);
         $selectedDate = $request->get('date', $dates[0]['value'] ?? Carbon::today()->toDateString());
         $availableSlots = $this->availabilityService->getAvailableSlots(
             $tenant,
@@ -834,9 +886,9 @@ class PublicBookingController extends Controller
             abort(403, 'Unauthorized rescheduling access.');
         }
 
-        if (! $appointment->isReschedulable()) {
+        if (! $appointment->isReschedulable($rescheduleReason)) {
             return redirect()->route('booking.manage', ['tenant' => $slug, 'reference' => $reference, 'token' => $token])
-                ->with('error', 'This appointment cannot be rescheduled.');
+                ->with('error', $rescheduleReason ?: 'This appointment cannot be rescheduled.');
         }
 
         $validated = $request->validate([
@@ -1004,5 +1056,113 @@ class PublicBookingController extends Controller
             'Content-Type' => 'text/calendar; charset=utf-8',
             'Content-Disposition' => 'attachment; filename="appointment-' . $appointment->booking_reference . '.ics"',
         ]);
+    }
+
+    /**
+     * Customer / Guest Join Waitlist
+     */
+    public function joinWaitlist(Request $request, string $slug): RedirectResponse
+    {
+        $tenant = $this->resolveTenant($slug);
+
+        $validated = $request->validate([
+            'branch_id' => ['required', 'integer', 'exists:branches,id'],
+            'service_id' => ['required', 'integer', 'exists:services,id'],
+            'staff_id' => ['nullable', 'integer', 'exists:users,id'],
+            'preferred_date' => ['required', 'date', 'after_or_equal:today'],
+            'customer_name' => ['required', 'string', 'max:255'],
+            'customer_phone' => ['required', 'string', 'max:50'],
+            'customer_email' => ['nullable', 'email', 'max:255'],
+            'notes' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $branch = Branch::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('id', $validated['branch_id'])
+            ->where('is_active', true)
+            ->firstOrFail();
+
+        $service = Service::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('id', $validated['service_id'])
+            ->where('status', 'active')
+            ->firstOrFail();
+
+        $currentUser = Auth::user();
+        $customerUserId = null;
+        if ($currentUser && $currentUser->role === 'customer' && (int) $currentUser->tenant_id === (int) $tenant->id) {
+            $customerUserId = $currentUser->id;
+        }
+
+        $customer = Customer::query()
+            ->where('tenant_id', $tenant->id)
+            ->where(function ($q) use ($validated) {
+                $q->where('phone', $validated['customer_phone']);
+                if (! empty($validated['customer_email'])) {
+                    $q->orWhere('email', $validated['customer_email']);
+                }
+            })
+            ->first();
+
+        if (! $customer) {
+            $customer = Customer::create([
+                'tenant_id' => $tenant->id,
+                'branch_id' => $branch->id,
+                'user_id' => $customerUserId,
+                'name' => $validated['customer_name'],
+                'phone' => $validated['customer_phone'],
+                'email' => $validated['customer_email'] ?? null,
+                'status' => 'active',
+            ]);
+        }
+
+        $existing = WaitlistEntry::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('customer_id', $customer->id)
+            ->where('service_id', $service->id)
+            ->where('preferred_date', $validated['preferred_date'])
+            ->first();
+
+        if ($existing) {
+            if ($existing->status === 'cancelled') {
+                $existing->update([
+                    'status' => 'pending',
+                    'notes' => $validated['notes'] ?? null,
+                ]);
+            } else {
+                return back()->with('error', 'You are already on the waitlist for this service and date.');
+            }
+        } else {
+            WaitlistEntry::create([
+                'tenant_id' => $tenant->id,
+                'branch_id' => $branch->id,
+                'customer_id' => $customer->id,
+                'service_id' => $service->id,
+                'staff_id' => $validated['staff_id'] ?? null,
+                'preferred_date' => $validated['preferred_date'],
+                'status' => 'pending',
+                'notes' => $validated['notes'] ?? null,
+            ]);
+        }
+
+        $this->logAudit('customer_joined_waitlist', null, [
+            'tenant_id' => $tenant->id,
+            'customer_name' => $customer->name,
+            'preferred_date' => $validated['preferred_date'],
+        ], 'appointment_management');
+
+        try {
+            NotificationService::notifyTenant(
+                $tenant->id,
+                'New Customer on Waitlist',
+                "Customer {$customer->name} joined waitlist for {$service->name} on {$validated['preferred_date']}.",
+                'appointment',
+                route('appointments.index')
+            );
+        } catch (\Throwable $e) {
+            // Notifications failure does not block user
+        }
+
+        return back()->with('success', "You have been added to the waitlist for " . Carbon::parse($validated['preferred_date'])->format('M j, Y') . ". We'll contact you if an opening becomes available!");
     }
 }

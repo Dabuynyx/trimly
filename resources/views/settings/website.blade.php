@@ -27,6 +27,57 @@
         @csrf
         @method('PUT')
 
+        <section class="panel branch-form-card" style="margin-bottom:24px">
+            <div class="form-section">
+                <h2>Custom Domain Setup</h2>
+                <p>Connect your own domain to your barbershop website and customer booking portal.</p>
+
+                <div class="form-grid" style="margin-top:16px">
+                    <div class="field full">
+                        <label for="custom_domain">Custom Domain</label>
+                        <input
+                            id="custom_domain"
+                            type="text"
+                            name="custom_domain"
+                            value="{{ old('custom_domain', $tenant->domain ?? '') }}"
+                            placeholder="booking.mybarbershop.com"
+                        >
+                        <span style="display:block;font-size:11px;color:#6f7487;margin-top:4px">
+                            Enter your fully qualified domain name (without https://). Leave blank to use your default Trimly tenant slug (<code>/t/{{ $tenant->slug }}</code>).
+                        </span>
+                    </div>
+                </div>
+
+                <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:16px;margin-top:16px">
+                    <div style="font-weight:600;font-size:13px;color:#1e293b;margin-bottom:8px">DNS Configuration Instructions</div>
+                    <p style="font-size:12px;color:#475569;margin-bottom:12px">
+                        To point your domain to Trimly, log into your domain registrar / DNS provider (Cloudflare, GoDaddy, Namecheap, etc.) and add the following DNS record:
+                    </p>
+                    <table style="width:100%;font-size:12px;border-collapse:collapse">
+                        <thead>
+                            <tr style="text-align:left;border-bottom:1px solid #cbd5e1;color:#64748b">
+                                <th style="padding:6px 8px">Type</th>
+                                <th style="padding:6px 8px">Host / Name</th>
+                                <th style="padding:6px 8px">Target / Value</th>
+                                <th style="padding:6px 8px">TTL</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr style="font-family:monospace;background:#ffffff">
+                                <td style="padding:8px;border-bottom:1px solid #f1f5f9;font-weight:600;color:#0f172a">CNAME</td>
+                                <td style="padding:8px;border-bottom:1px solid #f1f5f9;color:#0f172a">{{ old('custom_domain', $tenant->domain) ? explode('.', old('custom_domain', $tenant->domain))[0] : 'booking' }}</td>
+                                <td style="padding:8px;border-bottom:1px solid #f1f5f9;color:#0f172a">{{ parse_url(config('app.url'), PHP_URL_HOST) ?: 'trimly.app' }}</td>
+                                <td style="padding:8px;border-bottom:1px solid #f1f5f9;color:#64748b">Automatic (300)</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                    <div style="font-size:11px;color:#64748b;margin-top:10px">
+                        Note: DNS changes can take up to 24-48 hours to propagate worldwide. Once connected, your domain resolves directly to your Trimly website.
+                    </div>
+                </div>
+            </div>
+        </section>
+
         <section class="panel branch-form-card">
             <div class="form-section">
                 <h2>Branding</h2>

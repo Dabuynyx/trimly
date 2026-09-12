@@ -112,6 +112,7 @@ Route::prefix('booking/{tenant:slug}')->name('booking.')->group(function () {
     Route::get('/manage/{reference}/reschedule', [PublicBookingController::class, 'showGuestReschedule'])->name('manage.reschedule');
     Route::post('/manage/{reference}/reschedule', [PublicBookingController::class, 'guestReschedule'])->name('manage.reschedule.submit');
     Route::get('/calendar/{reference}', [PublicBookingController::class, 'downloadCalendar'])->name('calendar');
+    Route::post('/waitlist', [PublicBookingController::class, 'joinWaitlist'])->name('waitlist.join');
 });
 
 // Dedicated Customer Portal Routes
@@ -122,6 +123,12 @@ Route::prefix('portal/{tenant:slug}')->name('customer.')->group(function () {
     Route::post('/register', [CustomerPortalController::class, 'register'])->middleware('throttle:6,1')->name('register.submit');
     Route::post('/logout', [CustomerPortalController::class, 'logout'])->name('logout');
 
+    // Password Reset Routes
+    Route::get('/forgot-password', [CustomerPortalController::class, 'showForgotPassword'])->name('password.request');
+    Route::post('/forgot-password', [CustomerPortalController::class, 'sendResetLink'])->middleware('throttle:5,1')->name('password.email');
+    Route::get('/reset-password', [CustomerPortalController::class, 'showResetPassword'])->name('password.reset');
+    Route::post('/reset-password', [CustomerPortalController::class, 'resetPassword'])->middleware('throttle:5,1')->name('password.update');
+
     Route::middleware(['auth', 'customer.user'])->group(function () {
         Route::get('/', [CustomerPortalController::class, 'dashboard'])->name('home');
         Route::get('/dashboard', [CustomerPortalController::class, 'dashboard'])->name('dashboard');
@@ -129,8 +136,11 @@ Route::prefix('portal/{tenant:slug}')->name('customer.')->group(function () {
         Route::post('/appointments/{reference}/cancel', [CustomerPortalController::class, 'cancelAppointment'])->name('appointments.cancel');
         Route::get('/appointments/{reference}/reschedule', [CustomerPortalController::class, 'showReschedule'])->name('appointments.reschedule');
         Route::post('/appointments/{reference}/reschedule', [CustomerPortalController::class, 'reschedule'])->name('appointments.reschedule.submit');
+        Route::post('/waitlist/{id}/cancel', [CustomerPortalController::class, 'cancelWaitlist'])->name('waitlist.cancel');
         Route::get('/profile', [CustomerPortalController::class, 'profile'])->name('profile');
         Route::put('/profile', [CustomerPortalController::class, 'updateProfile'])->name('profile.update');
+        Route::get('/profile/export', [CustomerPortalController::class, 'exportData'])->name('profile.export');
+        Route::post('/profile/delete', [CustomerPortalController::class, 'deleteAccount'])->name('profile.delete');
     });
 });
 

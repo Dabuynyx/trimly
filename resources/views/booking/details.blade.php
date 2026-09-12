@@ -34,6 +34,7 @@
             <div>🗓 <strong>Date:</strong> {{ \Carbon\Carbon::parse($date)->format('l, F j, Y') }}</div>
             <div>⏰ <strong>Time:</strong> {{ $startTime }} &ndash; {{ $endTime }} ({{ $service->duration_minutes }} min)</div>
             <div>✂ <strong>Barber:</strong> {{ $staff ? $staff->name : 'Any Available Barber' }}</div>
+            <div style="margin-top:4px;color:#059669;font-weight:600">💵 Payment: No online payment required. Pay at the shop upon arrival (cash or card).</div>
         </div>
     </div>
 
@@ -82,7 +83,7 @@
 
         <div style="display:flex;justify-content:space-between;align-items:center;margin-top:32px">
             <a href="{{ route('booking.datetime', $tenant->slug) }}" class="btn btn-secondary">&larr; Back to Time Slots</a>
-            <button type="submit" class="btn btn-primary">Confirm &amp; Book Appointment &rarr;</button>
+            <button type="submit" id="submit-booking-btn" class="btn btn-primary" onclick="this.disabled=true;this.innerText='Processing...';this.form.submit();">Confirm &amp; Book Appointment &rarr;</button>
         </div>
     </form>
 </div>

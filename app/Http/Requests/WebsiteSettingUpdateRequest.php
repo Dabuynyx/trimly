@@ -11,9 +11,32 @@ class WebsiteSettingUpdateRequest extends FormRequest
         return true;
     }
 
+    protected function prepareForValidation(): void
+    {
+        if ($this->has('custom_domain')) {
+            $domain = $this->input('custom_domain');
+            if (is_string($domain)) {
+                // Strip protocol, trailing slashes, and lowercase
+                $domain = preg_replace('#^https?://#i', '', trim($domain));
+                $domain = rtrim($domain, '/');
+                $domain = strtolower($domain);
+                $this->merge(['custom_domain' => $domain ?: null]);
+            }
+        }
+    }
+
     public function rules(): array
     {
+        $tenantId = $this->user()?->tenant_id;
+
         return [
+            'custom_domain' => [
+                'nullable',
+                'string',
+                'max:255',
+                'regex:/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9][a-z0-9-]{0,61}[a-z0-9]$/i',
+                'unique:tenants,domain,' . $tenantId,
+            ],
             'brand_name' => ['nullable', 'string', 'max:255'],
             'tagline' => ['nullable', 'string', 'max:255'],
             'description' => ['nullable', 'string', 'max:1000'],

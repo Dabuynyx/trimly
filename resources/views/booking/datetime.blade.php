@@ -49,7 +49,10 @@
         <input type="hidden" name="end_time" id="end_time_input" value="{{ old('end_time') }}">
 
         <div class="field">
-            <label>Available Times for {{ \Carbon\Carbon::parse($selectedDate)->format('l, F j, Y') }}</label>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+                <label style="margin:0">Available Times for {{ \Carbon\Carbon::parse($selectedDate)->format('l, F j, Y') }}</label>
+                <span style="font-size:11px;color:var(--muted)">Times shown in shop local time ({{ $tenant->getSetting('timezone', config('app.timezone', 'UTC')) }})</span>
+            </div>
             
             <div class="time-grid">
                 @forelse ($availableSlots as $slot)
@@ -60,8 +63,12 @@
                 @empty
                     <div style="grid-column:1/-1;text-align:center;padding:32px 16px;background:#f8fafc;border-radius:10px;border:1px dashed var(--border)">
                         <div style="font-size:24px;margin-bottom:8px">📅</div>
-                        <strong style="font-size:14px;display:block;margin-bottom:4px">No Available Times</strong>
-                        <p style="margin:0;font-size:13px;color:var(--muted)">The barbershop is closed or all slots are booked for this day. Please choose another date above.</p>
+                        <strong style="font-size:14px;display:block;margin-bottom:4px">No Available Times for this Date</strong>
+                        <p style="margin:0 0 16px;font-size:13px;color:var(--muted)">All slots are currently booked or the shop is closed. You can pick another date or join the waitlist below.</p>
+                        
+                        <button type="button" onclick="document.getElementById('waitlist-modal').style.display='block'" class="btn btn-secondary" style="font-size:12px;padding:6px 14px">
+                            ⏳ Join Date Waitlist
+                        </button>
                     </div>
                 @endforelse
             </div>
@@ -72,6 +79,51 @@
             <button type="submit" id="continue-btn" class="btn btn-primary" {{ empty($availableSlots) ? 'disabled' : '' }}>Continue to Details &rarr;</button>
         </div>
     </form>
+</div>
+
+{{-- Waitlist Modal --}}
+<div id="waitlist-modal" style="display:none;position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(0,0,0,0.5);z-index:9999;align-items:center;justify-content:center;padding:16px">
+    <div style="background:#ffffff;border-radius:12px;max-width:460px;margin:80px auto;padding:24px;box-shadow:0 10px 25px rgba(0,0,0,0.2)">
+        <h2 style="font-size:18px;font-weight:750;margin-bottom:6px">Join the Waitlist</h2>
+        <p style="font-size:13px;color:var(--muted);margin-bottom:18px">
+            If an appointment slot opens up on <strong>{{ \Carbon\Carbon::parse($selectedDate)->format('l, F j, Y') }}</strong> for <strong>{{ $service->name }}</strong>, we will notify you immediately.
+        </p>
+
+        <form method="POST" action="{{ route('booking.waitlist.join', $tenant->slug) }}">
+            @csrf
+            <input type="hidden" name="branch_id" value="{{ $branch->id }}">
+            <input type="hidden" name="service_id" value="{{ $service->id }}">
+            @if($selectedStaff)
+                <input type="hidden" name="staff_id" value="{{ $selectedStaff->id }}">
+            @endif
+            <input type="hidden" name="preferred_date" value="{{ $selectedDate }}">
+
+            <div class="field" style="margin-bottom:12px">
+                <label style="font-size:12px">Your Name</label>
+                <input type="text" name="customer_name" required value="{{ auth()->user()?->name }}" placeholder="Full Name">
+            </div>
+
+            <div class="field" style="margin-bottom:12px">
+                <label style="font-size:12px">Phone Number</label>
+                <input type="tel" name="customer_phone" required placeholder="+1 555-0199">
+            </div>
+
+            <div class="field" style="margin-bottom:12px">
+                <label style="font-size:12px">Email Address (optional)</label>
+                <input type="email" name="customer_email" value="{{ auth()->user()?->email }}" placeholder="email@example.com">
+            </div>
+
+            <div class="field" style="margin-bottom:16px">
+                <label style="font-size:12px">Notes / Preferred Time Range</label>
+                <textarea name="notes" rows="2" placeholder="e.g. Afternoon preferred, anytime after 2pm..."></textarea>
+            </div>
+
+            <div style="display:flex;justify-content:flex-end;gap:10px">
+                <button type="button" onclick="document.getElementById('waitlist-modal').style.display='none'" class="btn btn-secondary" style="font-size:12px;padding:6px 12px">Cancel</button>
+                <button type="submit" class="btn btn-primary" style="font-size:12px;padding:6px 14px">Submit to Waitlist</button>
+            </div>
+        </form>
+    </div>
 </div>
 
 <script>
