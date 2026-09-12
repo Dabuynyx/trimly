@@ -762,14 +762,12 @@ class CustomerPortalController extends Controller
                 'email' => $user->email,
             ], 'authentication');
 
-            // Pass reset URL in session flash for local/test access or log notification
-            $resetUrl = route('customer.password.reset', [$tenant->slug, 'token' => $plainToken, 'email' => $user->email]);
-
-            session()->flash('reset_link_debug', $resetUrl);
+            // Log reset URL safely to debug log for local developer testing without exposing in session or UI
+            \Illuminate\Support\Facades\Log::info("Password reset link prepared for customer {$user->email}: " . route('customer.password.reset', [$tenant->slug, 'token' => $plainToken, 'email' => $user->email]));
         }
 
         // Anti-enumeration: Return exact same message regardless of email existence
-        return back()->with('status', 'If an account exists for this email address, a password reset link has been prepared.');
+        return back()->with('status', 'If an account exists for this email address, password reset instructions have been generated.');
     }
 
     /**

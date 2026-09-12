@@ -13,13 +13,6 @@
         </div>
     @endif
 
-    @if (session('reset_link_debug'))
-        <div style="background:#eff6ff;border:1px solid #bfdbfe;color:#1e40af;padding:12px 16px;border-radius:10px;font-size:12px;margin-bottom:20px">
-            <strong>Reset Link:</strong><br>
-            <a href="{{ session('reset_link_debug') }}" style="color:#1d4ed8;word-break:break-all">{{ session('reset_link_debug') }}</a>
-        </div>
-    @endif
-
     @if ($errors->any())
         <div class="alert-error">
             <ul style="margin:0;padding-left:18px">

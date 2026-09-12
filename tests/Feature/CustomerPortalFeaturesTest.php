@@ -124,6 +124,7 @@ class CustomerPortalFeaturesTest extends TestCase
 
         $response->assertRedirect();
         $response->assertSessionHas('status');
+        $response->assertSessionMissing('reset_link_debug');
 
         $this->assertDatabaseHas('password_reset_tokens', [
             'email' => 'marcus@example.com',
