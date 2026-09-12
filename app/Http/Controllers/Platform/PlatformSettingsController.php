@@ -18,8 +18,8 @@ class PlatformSettingsController extends Controller
         return view('platform.settings.index', [
             'primaryColor' => root_setting('appearance_primary_color', '#5b4bff'),
             'secondaryColor' => root_setting('appearance_secondary_color', '#4939e8'),
-            'allowRegistration' => (bool) root_setting('general_allow_registration', true),
-            'maintenanceMode' => (bool) root_setting('general_maintenance_mode', false),
+            'allowRegistration' => filter_var(root_setting('general_allow_registration', true), FILTER_VALIDATE_BOOLEAN),
+            'maintenanceMode' => $maintenanceService->isActive(),
             'isScheduled' => $maintenanceService->isScheduled(),
             'scheduledDetails' => $maintenanceService->getScheduledDetails(),
         ]);

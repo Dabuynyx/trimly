@@ -23,6 +23,13 @@ class TrimlyRedirectIfAuthenticated
 
         foreach ($guards as $guard) {
             if (Auth::guard($guard)->check()) {
+                $user = Auth::guard($guard)->user();
+
+                $maintenanceService = app(\App\Services\MaintenanceModeService::class);
+                if ($maintenanceService->isActive() && (! $user || $user->role !== 'root')) {
+                    continue;
+                }
+
                 return redirect($this->redirectTo($request));
             }
         }
