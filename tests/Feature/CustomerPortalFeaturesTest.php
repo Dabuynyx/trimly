@@ -2,7 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Mail\CustomerPasswordResetMail;
 use App\Models\Appointment;
+use App\Models\AuditLog;
 use App\Models\Branch;
 use App\Models\Customer;
 use App\Models\Service;
@@ -13,6 +15,8 @@ use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Tests\TestCase;
 
 class CustomerPortalFeaturesTest extends TestCase
@@ -198,5 +202,272 @@ class CustomerPortalFeaturesTest extends TestCase
         $this->assertFalse((bool) $this->customerUser->is_active);
         $this->assertEquals('Deleted Customer', $this->customer->name);
         $this->assertNull($this->customer->user_id);
+    }
+
+    public function test_reset_tokens_and_urls_never_exposed_in_response_session_or_logs(): void
+    {
+        $loggedMessages = [];
+        Log::listen(function ($message) use (&$loggedMessages) {
+            $loggedMessages[] = is_string($message->message) ? $message->message : json_encode($message->message);
+        });
+
+        $response = $this->post(route('customer.password.email', $this->tenant->slug), [
+            'email' => 'marcus@example.com',
+        ]);
+
+        $response->assertRedirect();
+        $response->assertSessionHas('status');
+
+        // 1. Never in session
+        $response->assertSessionMissing('token');
+        $response->assertSessionMissing('plain_token');
+        $response->assertSessionMissing('reset_link');
+        $response->assertSessionMissing('reset_link_debug');
+
+        foreach (session()->all() as $key => $val) {
+            $valStr = is_string($val) ? $val : json_encode($val);
+            $this->assertStringNotContainsString('password.reset', $valStr);
+            $this->assertStringNotContainsString('token=', $valStr);
+        }
+
+        // 2. Never in HTTP response body/headers
+        $content = $response->getContent();
+        $this->assertStringNotContainsString('token=', $content);
+        $this->assertStringNotContainsString('reset-password?token=', $content);
+
+        // 3. Never in rendered HTML on the redirected forgot-password page
+        $followResponse = $this->get(route('customer.password.request', $this->tenant->slug));
+        $this->assertStringNotContainsString('token=', $followResponse->getContent());
+        $this->assertStringNotContainsString('reset-password?token=', $followResponse->getContent());
+
+        // 4. Never in log output
+        $resetRecord = DB::table('password_reset_tokens')->where('email', 'marcus@example.com')->first();
+        $this->assertNotNull($resetRecord);
+        foreach ($loggedMessages as $log) {
+            $this->assertStringNotContainsString('token=', $log);
+            $this->assertStringNotContainsString('reset-password?token=', $log);
+            $this->assertStringNotContainsString($resetRecord->token, $log);
+        }
+
+        // 5. Never in audit log records
+        $audit = AuditLog::where('event', 'customer_password_reset_requested')->latest()->first();
+        $this->assertNotNull($audit);
+        $auditJson = json_encode($audit->toArray());
+        $this->assertStringNotContainsString('token=', $auditJson);
+        $this->assertStringNotContainsString('reset-password?token=', $auditJson);
+    }
+
+    public function test_local_environment_with_log_driver_logs_safe_message_without_token(): void
+    {
+        $originalEnv = app()['env'];
+        $originalMailer = config('mail.default');
+
+        try {
+            app()['env'] = 'local';
+            config(['mail.default' => 'log']);
+
+            $loggedMessages = [];
+            Log::listen(function ($message) use (&$loggedMessages) {
+                $loggedMessages[] = is_string($message->message) ? $message->message : json_encode($message->message);
+            });
+
+            $csrf = 'test-csrf-token-12345';
+            $response = $this->withSession(['_token' => $csrf])->post(route('customer.password.email', $this->tenant->slug), [
+                '_token' => $csrf,
+                'email' => 'marcus@example.com',
+            ]);
+
+            $response->assertRedirect();
+            $response->assertSessionHas('status');
+
+            // Safe message must be logged
+            $safeMessages = array_filter($loggedMessages, fn ($m) => str_contains($m, 'Password reset email generated for customer: marcus@example.com'));
+            $this->assertNotEmpty($safeMessages, 'Safe log message must be logged in local environment when mail driver is log.');
+
+            // Never log token or reset URL
+            foreach ($loggedMessages as $log) {
+                $this->assertStringNotContainsString('token=', $log);
+                $this->assertStringNotContainsString('reset-password', $log);
+            }
+        } finally {
+            app()['env'] = $originalEnv;
+            config(['mail.default' => $originalMailer]);
+        }
+    }
+
+    public function test_non_local_environment_requires_real_mail_transport_and_preserves_anti_enumeration(): void
+    {
+        $originalEnv = app()['env'];
+        $originalMailer = config('mail.default');
+
+        try {
+            app()['env'] = 'production';
+            config(['mail.default' => 'log']); // In production, log is not a real transport
+
+            $csrf = 'test-csrf-token-non-local';
+
+            // 1. Existing customer request
+            $response = $this->withSession(['_token' => $csrf])->post(route('customer.password.email', $this->tenant->slug), [
+                '_token' => $csrf,
+                'email' => 'marcus@example.com',
+            ]);
+
+            $response->assertRedirect();
+            $response->assertSessionHasErrors('email');
+            $this->assertStringContainsString('email transport is not configured', session('errors')->first('email'));
+            $this->assertNull(session('status'), 'Must not pretend email was sent when transport is unconfigured');
+
+            // 2. Non-existent customer request must produce the identical error message (anti-enumeration)
+            $nonExistentResponse = $this->withSession(['_token' => $csrf])->post(route('customer.password.email', $this->tenant->slug), [
+                '_token' => $csrf,
+                'email' => 'nonexistent@example.com',
+            ]);
+
+            $nonExistentResponse->assertRedirect();
+            $nonExistentResponse->assertSessionHasErrors('email');
+            $this->assertEquals(
+                session('errors')->first('email'),
+                $nonExistentResponse->getSession()->get('errors')->first('email')
+            );
+        } finally {
+            app()['env'] = $originalEnv;
+            config(['mail.default' => $originalMailer]);
+        }
+    }
+
+    public function test_non_local_environment_with_configured_mail_sends_email_and_preserves_anti_enumeration(): void
+    {
+        $originalEnv = app()['env'];
+        $originalMailer = config('mail.default');
+
+        try {
+            app()['env'] = 'production';
+            config([
+                'mail.default' => 'smtp',
+                'mail.mailers.smtp.host' => 'smtp.postmarkapp.com',
+            ]);
+
+            Mail::fake();
+
+            $csrf = 'test-csrf-token-non-local-configured';
+
+            // 1. Existing customer: email is sent
+            $response = $this->withSession(['_token' => $csrf])->post(route('customer.password.email', $this->tenant->slug), [
+                '_token' => $csrf,
+                'email' => 'marcus@example.com',
+            ]);
+
+            $response->assertRedirect();
+            $response->assertSessionHas('status');
+            $response->assertSessionMissing('errors');
+
+            Mail::assertSent(CustomerPasswordResetMail::class, function ($mail) {
+                return $mail->hasTo('marcus@example.com')
+                    && ! empty($mail->resetUrl)
+                    && str_contains($mail->resetUrl, 'fade-master');
+            });
+
+            // 2. Non-existent customer: no email is sent, but identical status returned (anti-enumeration)
+            Mail::fake();
+
+            $nonExistentResponse = $this->withSession(['_token' => $csrf])->post(route('customer.password.email', $this->tenant->slug), [
+                '_token' => $csrf,
+                'email' => 'nonexistent@example.com',
+            ]);
+
+            $nonExistentResponse->assertRedirect();
+            $nonExistentResponse->assertSessionHas('status');
+            $nonExistentResponse->assertSessionMissing('errors');
+
+            $this->assertEquals(
+                session('status'),
+                $nonExistentResponse->getSession()->get('status')
+            );
+            Mail::assertNothingSent();
+        } finally {
+            app()['env'] = $originalEnv;
+            config(['mail.default' => $originalMailer]);
+        }
+    }
+
+    public function test_password_reset_token_expiration_and_single_use_invalidation(): void
+    {
+        // 1. Verify token stored in DB is hashed with bcrypt
+        $this->post(route('customer.password.email', $this->tenant->slug), [
+            'email' => 'marcus@example.com',
+        ]);
+
+        $record = DB::table('password_reset_tokens')->where('email', 'marcus@example.com')->first();
+        $this->assertNotNull($record);
+        $this->assertStringStartsWith('$2y$', $record->token);
+
+        // 2. Verify token expires after 60 minutes
+        $validPlainToken = 'my-secret-valid-token-64-characters-long-1234567890';
+        DB::table('password_reset_tokens')->updateOrInsert(
+            ['email' => 'marcus@example.com'],
+            [
+                'token' => Hash::make($validPlainToken),
+                'created_at' => Carbon::now()->subMinutes(61), // Expired
+            ]
+        );
+
+        $expiredResponse = $this->post(route('customer.password.update', $this->tenant->slug), [
+            'token' => $validPlainToken,
+            'email' => 'marcus@example.com',
+            'password' => 'newpassword123',
+            'password_confirmation' => 'newpassword123',
+        ]);
+
+        $expiredResponse->assertRedirect();
+        $expiredResponse->assertSessionHasErrors('email');
+        $this->assertStringContainsString('expired', session('errors')->first('email'));
+        $this->assertDatabaseMissing('password_reset_tokens', ['email' => 'marcus@example.com']);
+
+        // 3. Verify successful reset invalidates token (single-use)
+        DB::table('password_reset_tokens')->updateOrInsert(
+            ['email' => 'marcus@example.com'],
+            [
+                'token' => Hash::make($validPlainToken),
+                'created_at' => Carbon::now(),
+            ]
+        );
+
+        $successResponse = $this->post(route('customer.password.update', $this->tenant->slug), [
+            'token' => $validPlainToken,
+            'email' => 'marcus@example.com',
+            'password' => 'freshpassword456',
+            'password_confirmation' => 'freshpassword456',
+        ]);
+
+        $successResponse->assertRedirect(route('customer.login', $this->tenant->slug));
+        $this->assertDatabaseMissing('password_reset_tokens', ['email' => 'marcus@example.com']);
+
+        // Second attempt with the same token must fail
+        $reuseResponse = $this->post(route('customer.password.update', $this->tenant->slug), [
+            'token' => $validPlainToken,
+            'email' => 'marcus@example.com',
+            'password' => 'anotherpassword789',
+            'password_confirmation' => 'anotherpassword789',
+        ]);
+
+        $reuseResponse->assertRedirect();
+        $reuseResponse->assertSessionHasErrors('email');
+    }
+
+    public function test_password_reset_request_rate_limiting(): void
+    {
+        // 5 requests within 1 minute allowed by throttle:5,1
+        for ($i = 0; $i < 5; $i++) {
+            $response = $this->post(route('customer.password.email', $this->tenant->slug), [
+                'email' => 'marcus@example.com',
+            ]);
+            $response->assertRedirect();
+        }
+
+        // 6th request triggers 429 Too Many Requests
+        $rateLimitedResponse = $this->post(route('customer.password.email', $this->tenant->slug), [
+            'email' => 'marcus@example.com',
+        ]);
+        $rateLimitedResponse->assertStatus(429);
     }
 }

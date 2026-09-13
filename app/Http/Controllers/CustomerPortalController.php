@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Mail\CustomerPasswordResetMail;
 use App\Models\Appointment;
 use App\Models\BusinessHour;
 use App\Models\Customer;
@@ -23,6 +24,8 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use Illuminate\View\View;
 
@@ -739,6 +742,15 @@ class CustomerPortalController extends Controller
             'email' => ['required', 'email'],
         ]);
 
+        // In non-local environments, require a real configured mail transport
+        if (! app()->environment('local', 'testing') && ! $this->hasConfiguredMailTransport()) {
+            Log::error('Password reset requested in non-local environment [' . app()->environment() . '], but real delivering mail transport is not configured.');
+
+            return back()->withErrors([
+                'email' => 'Password reset delivery is currently unavailable because email transport is not configured. Please contact the salon directly.',
+            ]);
+        }
+
         $user = User::query()
             ->where('tenant_id', $tenant->id)
             ->where('email', $validated['email'])
@@ -756,18 +768,72 @@ class CustomerPortalController extends Controller
                 ]
             );
 
-            // Audit the password reset request
+            // Audit the password reset request (never include token or reset URL)
             $this->logAudit('customer_password_reset_requested', $user, [
                 'tenant_id' => $tenant->id,
                 'email' => $user->email,
             ], 'authentication');
 
-            // Log reset URL safely to debug log for local developer testing without exposing in session or UI
-            \Illuminate\Support\Facades\Log::info("Password reset link prepared for customer {$user->email}: " . route('customer.password.reset', [$tenant->slug, 'token' => $plainToken, 'email' => $user->email]));
+            $defaultMailer = config('mail.default');
+            $mailerConfig = config("mail.mailers.{$defaultMailer}", []);
+            $transport = $mailerConfig['transport'] ?? $defaultMailer;
+
+            if (app()->environment('local') && ($defaultMailer === 'log' || $transport === 'log')) {
+                // In local development with log mailer, log a safe notification only.
+                // Never log the token or full reset URL to application logs.
+                Log::info("Password reset email generated for customer: {$user->email}");
+            } else {
+                try {
+                    $resetUrl = route('customer.password.reset', [
+                        'tenant' => $tenant->slug,
+                        'token' => $plainToken,
+                        'email' => $user->email,
+                    ]);
+
+                    Mail::to($user->email)->send(new CustomerPasswordResetMail($user, $tenant, $resetUrl));
+                } catch (\Throwable $e) {
+                    Log::error("Failed to deliver password reset email to customer {$user->email}: " . $e->getMessage());
+
+                    return back()->withErrors([
+                        'email' => 'Unable to deliver password reset instructions at this time. Please try again later or contact the salon.',
+                    ]);
+                }
+            }
         }
 
         // Anti-enumeration: Return exact same message regardless of email existence
-        return back()->with('status', 'If an account exists for this email address, password reset instructions have been generated.');
+        return back()->with('status', 'If an account exists for this email address, password reset instructions have been sent.');
+    }
+
+    /**
+     * Check if a real, delivering mail transport is configured for the application.
+     */
+    protected function hasConfiguredMailTransport(): bool
+    {
+        $defaultMailer = config('mail.default');
+        if (empty($defaultMailer)) {
+            return false;
+        }
+
+        if (in_array($defaultMailer, ['log', 'array', 'null'], true)) {
+            return false;
+        }
+
+        $mailerConfig = config("mail.mailers.{$defaultMailer}", []);
+        $transport = $mailerConfig['transport'] ?? $defaultMailer;
+
+        if (in_array($transport, ['log', 'array', 'null'], true)) {
+            return false;
+        }
+
+        if ($transport === 'smtp') {
+            $host = $mailerConfig['host'] ?? null;
+            if (empty($host) || $host === 'null') {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
