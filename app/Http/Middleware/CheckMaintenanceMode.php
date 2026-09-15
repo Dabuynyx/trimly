@@ -128,12 +128,14 @@ class CheckMaintenanceMode
             return response()->view('maintenance', [
                 'headline' => 'Service Under Maintenance',
                 'submessage' => 'Online booking and customer services are temporarily unavailable due to scheduled maintenance. Please check back shortly.',
+                'isCustomer' => true,
             ], 503);
         }
 
         return response()->view('maintenance', [
             'headline' => 'Under Maintenance',
             'submessage' => 'Tenant workspaces are temporarily unavailable.',
+            'isCustomer' => false,
         ], 503);
     }
 }

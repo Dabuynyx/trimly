@@ -367,13 +367,15 @@ class CustomerInterfaceMaintenanceLockTest extends TestCase
 
         $slug = $this->tenant->slug;
 
-        // Browser HTML request receives 503 and renders maintenance blade
+        // Browser HTML request receives 503 and renders customer-specific maintenance blade
         $htmlResponse = $this->get('/booking/' . $slug);
         $htmlResponse->assertStatus(503);
         $htmlResponse->assertViewIs('maintenance');
         $htmlResponse->assertSee('Under Maintenance');
         $htmlResponse->assertSee('Online booking and customer services are temporarily unavailable');
-        $htmlResponse->assertSee(route('login'));
+        $htmlResponse->assertSee('Please check back shortly.');
+        $htmlResponse->assertDontSee('Return to Login');
+        $htmlResponse->assertDontSee(route('login'));
 
         // Non-browser / JSON request receives 503 JSON with structured message
         $jsonResponse = $this->getJson('/booking/' . $slug);
@@ -419,5 +421,85 @@ class CustomerInterfaceMaintenanceLockTest extends TestCase
         $this->get('/branches')->assertOk();
         $this->get('/staff')->assertOk();
         $this->get('/appointments')->assertOk();
+    }
+
+    /**
+     * Requirement: Customer-facing maintenance responses do not show "Return to Login"
+     * and do not expose internal staff/tenant routes across public tenant website,
+     * booking, lookup, registration, login, and portal routes.
+     */
+    public function test_customer_facing_maintenance_responses_never_show_return_to_login_or_internal_links(): void
+    {
+        $this->enableMaintenance();
+
+        $slug = $this->tenant->slug;
+
+        auth()->logout();
+        $this->flushSession();
+
+        $customerUrls = [
+            '/' . $slug,
+            '/shop/' . $slug,
+            'http://custom-barbershop.test/',
+            '/booking/' . $slug,
+            '/booking/' . $slug . '/services',
+            '/booking/' . $slug . '/staff',
+            '/booking/' . $slug . '/datetime',
+            '/booking/' . $slug . '/details',
+            '/booking/' . $slug . '/lookup',
+            '/booking/' . $slug . '/manage/TRM-ABC12345',
+            '/portal/' . $slug,
+            '/portal/' . $slug . '/login',
+            '/portal/' . $slug . '/register',
+            '/portal/' . $slug . '/forgot-password',
+            '/portal/' . $slug . '/reset-password',
+        ];
+
+        foreach ($customerUrls as $url) {
+            $res = $this->get($url);
+            $res->assertStatus(503);
+            $res->assertViewIs('maintenance');
+            $res->assertDontSee('Return to Login');
+            $res->assertDontSee(route('login'));
+            $res->assertDontSee('/dashboard');
+            $res->assertDontSee('/trimly-root');
+            $res->assertSee('Please check back shortly.');
+            $res->assertSee('Service Under Maintenance');
+        }
+
+        // Authenticated customer visiting portal routes
+        $this->actingAs($this->customerUser);
+        $authPortalUrls = [
+            '/portal/' . $slug,
+            '/portal/' . $slug . '/dashboard',
+            '/portal/' . $slug . '/profile',
+        ];
+
+        foreach ($authPortalUrls as $url) {
+            $res = $this->get($url);
+            $res->assertStatus(503);
+            $res->assertViewIs('maintenance');
+            $res->assertDontSee('Return to Login');
+            $res->assertDontSee(route('login'));
+            $res->assertDontSee('/dashboard');
+            $res->assertSee('Please check back shortly.');
+        }
+    }
+
+    /**
+     * Requirement: Workspace/tenant maintenance responses still show "Return to Login".
+     */
+    public function test_tenant_workspace_maintenance_response_still_shows_return_to_login(): void
+    {
+        $this->enableMaintenance();
+
+        $this->actingAs($this->manager);
+
+        $res = $this->get('/dashboard');
+        $res->assertStatus(503);
+        $res->assertViewIs('maintenance');
+        $res->assertSee('Return to Login');
+        $res->assertSee(route('login'));
+        $res->assertSee('Tenant workspaces are temporarily unavailable.');
     }
 }
