@@ -498,8 +498,8 @@ class MaintenanceModeTest extends TestCase
         // Guest accessing /login is allowed
         $this->get('/login')->assertOk();
 
-        // Guest accessing public booking is allowed by default
-        $this->get('/booking/' . $tenant->slug)->assertOk();
+        // Guest accessing public booking is blocked when maintenance is on
+        $this->get('/booking/' . $tenant->slug)->assertStatus(503);
 
         // Tenant user is blocked from workspace routes with 503
         $this->signInAsTenant('trimly-demo', 'demo@trimly.test');
@@ -679,10 +679,11 @@ class MaintenanceModeTest extends TestCase
         $this->enableMaintenance();
         $this->assertTrue($service->isActive());
         $this->assertFalse($service->isWorkspacesAccessible());
-        $this->assertTrue($service->isPublicBookingAccessible());
+        $this->assertFalse($service->isPublicBookingAccessible());
 
         $this->disableMaintenance();
         $this->assertFalse($service->isActive());
         $this->assertTrue($service->isWorkspacesAccessible());
+        $this->assertTrue($service->isPublicBookingAccessible());
     }
 }

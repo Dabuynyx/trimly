@@ -96,7 +96,12 @@ class MaintenanceModeService
             return filter_var($override, FILTER_VALIDATE_BOOLEAN);
         }
 
-        return true;
+        return ! $this->isActive();
+    }
+
+    public function isCustomerInterfaceAccessible(): bool
+    {
+        return $this->isPublicBookingAccessible();
     }
 
     public function getScopeStatuses(): array
@@ -409,6 +414,8 @@ class MaintenanceModeService
         $actorName = $user?->name ?? 'Root Administrator';
 
         set_root_setting('general_maintenance_mode', true);
+        set_root_setting('maintenance_scope_workspaces', null);
+        set_root_setting('maintenance_scope_public_booking', null);
         set_root_setting('maintenance_reason', $reason);
         set_root_setting('maintenance_description', $description);
         set_root_setting('maintenance_started_at', $now->toIso8601String());
