@@ -136,7 +136,7 @@ class AppointmentController extends Controller
             })
             ->get();
 
-        $customers = Customer::query()
+        $customers = Customer::withTrashed()
             ->where('tenant_id', $tenantId)
             ->where(function ($q) use ($appointment) {
                 $q->where('status', 'active')
@@ -152,7 +152,7 @@ class AppointmentController extends Controller
             })
             ->get();
 
-        $services = Service::query()
+        $services = Service::withTrashed()
             ->where('tenant_id', $tenantId)
             ->where(function ($q) use ($appointment) {
                 $q->where('status', 'active')

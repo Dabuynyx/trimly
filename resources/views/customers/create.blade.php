@@ -75,6 +75,14 @@
                     </div>
 
                     <div class="field full">
+                        <label for="status">Status</label>
+                        <select id="status" name="status">
+                            <option value="active" {{ old('status', 'active') === 'active' ? 'selected' : '' }}>Active</option>
+                            <option value="archived" {{ old('status') === 'archived' ? 'selected' : '' }}>Archived</option>
+                        </select>
+                    </div>
+
+                    <div class="field full">
                         <label for="notes">Notes</label>
                         <textarea id="notes" name="notes" rows="4" placeholder="Optional notes about this customer">{{ old('notes') }}</textarea>
                     </div>

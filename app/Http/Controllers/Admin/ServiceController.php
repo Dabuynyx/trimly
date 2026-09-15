@@ -17,23 +17,55 @@ class ServiceController extends Controller
 
     public function index(Request $request): View
     {
-        $tenantId = auth()->user()->tenant_id;
+        $this->authorize('viewAnyService', Service::class);
+
+        $user = auth()->user();
+        $tenantId = $user->tenant_id;
 
         $query = Service::query()
             ->where('tenant_id', $tenantId)
             ->with('branch');
 
+        if ($user->role === 'staff' && $user->branch_id) {
+            $query->where(function ($q) use ($user) {
+                $q->where('branch_id', $user->branch_id)
+                  ->orWhereNull('branch_id');
+            });
+        }
+
         if ($request->filled('search')) {
-            $query->where('name', 'like', '%' . $request->search . '%');
+            $search = trim($request->search);
+            $query->where(function ($q) use ($search) {
+                $q->where('name', 'like', '%' . $search . '%')
+                  ->orWhere('description', 'like', '%' . $search . '%');
+            });
         }
 
         if ($request->filled('status')) {
-            $query->where('status', $request->status);
+            if ($request->status === 'archived') {
+                $query->onlyTrashed();
+            } else {
+                $query->where('status', $request->status);
+            }
         }
 
-        $services = $query->latest()->paginate(20);
+        if ($request->filled('branch_id')) {
+            $query->where('branch_id', $request->branch_id);
+        }
 
-        return view('services.index', compact('services'));
+        $services = $query->latest()->paginate(20)->withQueryString();
+
+        $branchesQuery = \App\Models\Branch::query()
+            ->where('tenant_id', $tenantId)
+            ->where('is_active', true);
+
+        if ($user->role === 'staff' && $user->branch_id) {
+            $branchesQuery->where('id', $user->branch_id);
+        }
+
+        $branches = $branchesQuery->get();
+
+        return view('services.index', compact('services', 'branches'));
     }
 
     public function create(): View
@@ -52,14 +84,16 @@ class ServiceController extends Controller
     {
         $this->authorize('createService', Service::class);
 
+        $branchId = $request->filled('branch_id') ? $request->branch_id : null;
+
         $service = Service::create([
             'tenant_id' => auth()->user()->tenant_id,
-            'branch_id' => $request->branch_id,
+            'branch_id' => $branchId,
             'name' => $request->name,
             'description' => $request->description,
             'duration_minutes' => $request->duration_minutes,
             'price_cents' => $request->price_cents,
-            'status' => $request->status,
+            'status' => $request->status ?? \App\Enums\ServiceStatus::Active->value,
         ]);
 
         $this->logAudit('service_created', $service, ['name' => $service->name]);
@@ -85,9 +119,20 @@ class ServiceController extends Controller
     {
         $this->authorize('updateService', $service);
 
-        $service->update($request->validated());
+        $old = $service->only(['name', 'description', 'duration_minutes', 'price_cents', 'status', 'branch_id']);
 
-        $this->logAudit('service_updated', $service, ['name' => $service->name]);
+        $data = $request->validated();
+        if (array_key_exists('branch_id', $data) && empty($data['branch_id'])) {
+            $data['branch_id'] = null;
+        }
+
+        $service->update($data);
+
+        $this->logAudit('service_updated', $service, [
+            'name' => $service->name,
+            'before' => $old,
+            'after' => $service->only(['name', 'description', 'duration_minutes', 'price_cents', 'status', 'branch_id']),
+        ]);
 
         return redirect()
             ->route('services.index')
@@ -111,15 +156,34 @@ class ServiceController extends Controller
     {
         $this->authorize('toggleService', $service);
 
+        $currentStatus = $service->status instanceof \App\Enums\ServiceStatus ? $service->status->value : (string) $service->status;
+        $newStatus = $currentStatus === 'active' ? \App\Enums\ServiceStatus::Inactive : \App\Enums\ServiceStatus::Active;
+
         $service->update([
-            'status' => $service->status === 'active' ? 'inactive' : 'active',
+            'status' => $newStatus,
         ]);
 
-        $this->logAudit('service_toggled', $service, ['status' => $service->status]);
+        $this->logAudit('service_toggled', $service, [
+            'status' => $service->status instanceof \App\Enums\ServiceStatus ? $service->status->value : $service->status,
+        ]);
 
         return back()->with(
             'success',
-            $service->status === 'active' ? 'Service activated.' : 'Service deactivated.'
+            $newStatus === \App\Enums\ServiceStatus::Active ? 'Service activated.' : 'Service deactivated.'
         );
+    }
+
+    public function restore(Service $service): RedirectResponse
+    {
+        $this->authorize('restoreService', $service);
+
+        $service->restore();
+        $service->update(['status' => \App\Enums\ServiceStatus::Active]);
+
+        $this->logAudit('service_restored', $service, ['name' => $service->name]);
+
+        return redirect()
+            ->route('services.index')
+            ->with('success', 'Service restored successfully.');
     }
 }

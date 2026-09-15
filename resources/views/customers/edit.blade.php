@@ -73,10 +73,13 @@
                     </div>
 
                     <div class="field full">
+                        @php
+                            $currentStatus = old('status', $customer->status instanceof \App\Enums\CustomerStatus ? $customer->status->value : (string) $customer->status);
+                        @endphp
                         <label for="status">Status</label>
                         <select id="status" name="status">
-                            <option value="active" {{ old('status', $customer->status) === 'active' ? 'selected' : '' }}>Active</option>
-                            <option value="archived" {{ old('status', $customer->status) === 'archived' ? 'selected' : '' }}>Archived</option>
+                            <option value="active" {{ $currentStatus === 'active' ? 'selected' : '' }}>Active</option>
+                            <option value="archived" {{ $currentStatus === 'archived' ? 'selected' : '' }}>Archived</option>
                         </select>
                     </div>
 

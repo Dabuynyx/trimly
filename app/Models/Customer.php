@@ -20,6 +20,28 @@ class Customer extends Model
         'status' => \App\Enums\CustomerStatus::class,
     ];
 
+    public function getStatusValue(): string
+    {
+        return is_object($this->status) ? $this->status->value : (string) ($this->status ?? 'active');
+    }
+
+    public function getStatusLabel(): string
+    {
+        return is_object($this->status) && method_exists($this->status, 'label')
+            ? $this->status->label()
+            : ucfirst($this->getStatusValue());
+    }
+
+    public function isActive(): bool
+    {
+        return $this->getStatusValue() === 'active';
+    }
+
+    public function isArchived(): bool
+    {
+        return $this->getStatusValue() === 'archived';
+    }
+
     public function tenant(): BelongsTo
     {
         return $this->belongsTo(Tenant::class);

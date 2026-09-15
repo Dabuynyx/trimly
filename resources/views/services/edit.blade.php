@@ -84,11 +84,14 @@
                         </select>
                     </div>
 
+                    @php
+                        $currentStatus = old('status', $service->status instanceof \App\Enums\ServiceStatus ? $service->status->value : (string)$service->status);
+                    @endphp
                     <div class="field">
                         <label for="status">Status</label>
                         <select id="status" name="status">
-                            <option value="active" {{ old('status', $service->status) === 'active' ? 'selected' : '' }}>Active</option>
-                            <option value="inactive" {{ old('status', $service->status) === 'inactive' ? 'selected' : '' }}>Inactive</option>
+                            <option value="active" {{ $currentStatus === 'active' ? 'selected' : '' }}>Active</option>
+                            <option value="inactive" {{ $currentStatus === 'inactive' ? 'selected' : '' }}>Inactive</option>
                         </select>
                     </div>
                 </div>

@@ -9,7 +9,18 @@ class ServiceUpdateRequest extends FormRequest
 {
     public function authorize(): bool
     {
-        return true;
+        $user = $this->user();
+        $service = $this->route('service');
+
+        if (! $user || ! $user->tenant_id || ! $service) {
+            return false;
+        }
+
+        if ((int) $user->tenant_id !== (int) $service->tenant_id) {
+            return false;
+        }
+
+        return in_array($user->role, ['manager'], true);
     }
 
     public function rules(): array

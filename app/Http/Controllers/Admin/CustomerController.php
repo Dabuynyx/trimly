@@ -17,41 +17,75 @@ class CustomerController extends Controller
 
     public function index(Request $request): View
     {
-        $tenantId = auth()->user()->tenant_id;
+        $this->authorize('viewAnyCustomer', Customer::class);
+
+        $user = auth()->user();
+        $tenantId = $user->tenant_id;
 
         $query = Customer::query()
             ->where('tenant_id', $tenantId)
             ->with('branch');
 
+        if ($user->role === 'staff' && $user->branch_id) {
+            $query->where(function ($q) use ($user) {
+                $q->where('branch_id', $user->branch_id)
+                  ->orWhereNull('branch_id');
+            });
+        }
+
         if ($request->filled('search')) {
-            $query->where(function ($q) use ($request) {
-                $q->where('name', 'like', '%' . $request->search . '%')
-                  ->orWhere('email', 'like', '%' . $request->search . '%')
-                  ->orWhere('phone', 'like', '%' . $request->search . '%');
+            $search = trim($request->search);
+            $query->where(function ($q) use ($search) {
+                $q->where('name', 'like', '%' . $search . '%')
+                  ->orWhere('email', 'like', '%' . $search . '%')
+                  ->orWhere('phone', 'like', '%' . $search . '%');
             });
         }
 
         if ($request->filled('status')) {
-            $query->where('status', $request->status);
+            if ($request->status === 'archived') {
+                $query->withTrashed()->where(function ($q) {
+                    $q->where('status', 'archived')
+                      ->orWhereNotNull('deleted_at');
+                });
+            } else {
+                $query->where('status', $request->status);
+            }
         }
 
         if ($request->filled('branch_id')) {
             $query->where('branch_id', $request->branch_id);
         }
 
-        $customers = $query->latest()->paginate(20);
+        $customers = $query->latest()->paginate(20)->withQueryString();
 
-        return view('customers.index', compact('customers'));
+        $branchesQuery = \App\Models\Branch::query()
+            ->where('tenant_id', $tenantId)
+            ->where('is_active', true);
+
+        if ($user->role === 'staff' && $user->branch_id) {
+            $branchesQuery->where('id', $user->branch_id);
+        }
+
+        $branches = $branchesQuery->get();
+
+        return view('customers.index', compact('customers', 'branches'));
     }
 
     public function create(): View
     {
         $this->authorize('createCustomer', Customer::class);
 
-        $branches = \App\Models\Branch::query()
-            ->where('tenant_id', auth()->user()->tenant_id)
-            ->where('is_active', true)
-            ->get();
+        $user = auth()->user();
+        $branchesQuery = \App\Models\Branch::query()
+            ->where('tenant_id', $user->tenant_id)
+            ->where('is_active', true);
+
+        if ($user->role === 'staff' && $user->branch_id) {
+            $branchesQuery->where('id', $user->branch_id);
+        }
+
+        $branches = $branchesQuery->get();
 
         return view('customers.create', compact('branches'));
     }
@@ -60,14 +94,20 @@ class CustomerController extends Controller
     {
         $this->authorize('createCustomer', Customer::class);
 
+        $user = auth()->user();
+        $branchId = $request->filled('branch_id') ? $request->branch_id : null;
+        if ($user->role === 'staff' && $user->branch_id) {
+            $branchId = $user->branch_id;
+        }
+
         $customer = Customer::create([
-            'tenant_id' => auth()->user()->tenant_id,
-            'branch_id' => $request->branch_id,
+            'tenant_id' => $user->tenant_id,
+            'branch_id' => $branchId,
             'name' => $request->name,
             'email' => $request->email,
             'phone' => $request->phone,
             'notes' => $request->notes,
-            'status' => $request->status,
+            'status' => $request->input('status', 'active') ?: 'active',
         ]);
 
         $this->logAudit('customer_created', $customer, ['name' => $customer->name]);
@@ -81,10 +121,16 @@ class CustomerController extends Controller
     {
         $this->authorize('updateCustomer', $customer);
 
-        $branches = \App\Models\Branch::query()
-            ->where('tenant_id', auth()->user()->tenant_id)
-            ->where('is_active', true)
-            ->get();
+        $user = auth()->user();
+        $branchesQuery = \App\Models\Branch::query()
+            ->where('tenant_id', $user->tenant_id)
+            ->where('is_active', true);
+
+        if ($user->role === 'staff' && $user->branch_id) {
+            $branchesQuery->where('id', $user->branch_id);
+        }
+
+        $branches = $branchesQuery->get();
 
         return view('customers.edit', compact('customer', 'branches'));
     }
@@ -93,9 +139,20 @@ class CustomerController extends Controller
     {
         $this->authorize('updateCustomer', $customer);
 
-        $customer->update($request->validated());
+        $old = $customer->only(['name', 'email', 'phone', 'notes', 'status', 'branch_id']);
 
-        $this->logAudit('customer_updated', $customer, ['name' => $customer->name]);
+        $data = $request->validated();
+        if (array_key_exists('branch_id', $data) && empty($data['branch_id'])) {
+            $data['branch_id'] = null;
+        }
+
+        $customer->update($data);
+
+        $this->logAudit('customer_updated', $customer, [
+            'name' => $customer->name,
+            'before' => $old,
+            'after' => $customer->only(['name', 'email', 'phone', 'notes', 'status', 'branch_id']),
+        ]);
 
         return redirect()
             ->route('customers.index')
@@ -106,12 +163,27 @@ class CustomerController extends Controller
     {
         $this->authorize('deleteCustomer', $customer);
 
-        $this->logAudit('customer_deleted', $customer, ['name' => $customer->name]);
-
+        $customer->update(['status' => 'archived']);
         $customer->delete();
+
+        $this->logAudit('customer_deleted', $customer, ['name' => $customer->name]);
 
         return redirect()
             ->route('customers.index')
             ->with('success', 'Customer archived successfully.');
+    }
+
+    public function restore(Customer $customer): RedirectResponse
+    {
+        $this->authorize('restoreCustomer', $customer);
+
+        $customer->restore();
+        $customer->update(['status' => 'active']);
+
+        $this->logAudit('customer_restored', $customer, ['name' => $customer->name]);
+
+        return redirect()
+            ->route('customers.index')
+            ->with('success', 'Customer restored successfully.');
     }
 }
