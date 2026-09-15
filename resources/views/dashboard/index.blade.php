@@ -8,7 +8,7 @@
     <div>
         <p>Here's what's happening across your {{ tenant_business_name() }}.</p>
     </div>
-    <div class="date-pill">{{ now()->setTimezone($timezone ?? 'UTC')->format('D, M j, Y') }}</div>
+    <div class="date-pill">{{ $dateFormatted ?? now()->setTimezone($timezone ?? 'UTC')->format('D, M j, Y') }}</div>
 </div>
 
 <div class="stats-grid">
@@ -46,14 +46,30 @@
     @endif
 
     @if ($features['payments'] ?? true)
-        <a href="{{ route('payments.index') }}" class="stat-card" style="text-decoration:none;color:inherit">
+        @php
+            $canViewPayments = auth()->user()->can('viewAnyPayment') || auth()->user()->role === 'manager';
+        @endphp
+        @if ($canViewPayments)
+            <a href="{{ route('payments.index') }}" class="stat-card" style="text-decoration:none;color:inherit">
+        @else
+            <div class="stat-card">
+        @endif
             <div class="stat-top">
                 <span class="stat-label">Revenue</span>
                 <span class="stat-icon orange">$</span>
             </div>
-            <div class="stat-value">${{ number_format(($monthRevenue ?? 0) / 100, 2) }}</div>
-            <div class="stat-foot">This month</div>
-        </a>
+            @if ($monthRevenue !== null)
+                <div class="stat-value">${{ number_format($monthRevenue / 100, 2) }}</div>
+                <div class="stat-foot">This month</div>
+            @else
+                <div class="stat-value" style="font-size:18px;line-height:28px">Not recorded</div>
+                <div class="stat-foot">Pay at shop · No payments recorded</div>
+            @endif
+        @if ($canViewPayments)
+            </a>
+        @else
+            </div>
+        @endif
     @endif
 </div>
 
@@ -65,7 +81,7 @@
                     <h2>Today's schedule</h2>
                     <p>{{ $todayAppointments->count() }} appointment{{ $todayAppointments->count() === 1 ? '' : 's' }} today.</p>
                 </div>
-                <a href="{{ route('appointments.index') }}" class="secondary-button" style="min-height:32px;padding:0 12px;font-size:11px">View all</a>
+                <a href="{{ auth()->user()->role === 'staff' && auth()->user()->branch_id ? route('appointments.index', ['branch_id' => auth()->user()->branch_id]) : route('appointments.index') }}" class="secondary-button" style="min-height:32px;padding:0 12px;font-size:11px">View all</a>
             </div>
 
             @if ($todayAppointments->count())
@@ -77,40 +93,67 @@
                                 <th>Customer</th>
                                 <th>Service</th>
                                 <th>Staff</th>
+                                <th>Branch</th>
                                 <th>Status</th>
+                                <th class="actions-heading">Actions</th>
                             </tr>
                         </thead>
                         <tbody>
                             @foreach ($todayAppointments as $appointment)
+                                @php
+                                    $statusStr = $appointment->status instanceof \BackedEnum ? $appointment->status->value : (string) $appointment->status;
+                                    $badgeClass = match ($statusStr) {
+                                        'confirmed', 'completed' => 'active',
+                                        'pending' => 'suspended',
+                                        'cancelled', 'no_show' => 'inactive',
+                                        default => 'inactive',
+                                    };
+                                    $startTime = $appointment->start_time instanceof \Carbon\Carbon ? $appointment->start_time->format('H:i') : substr((string) $appointment->start_time, 0, 5);
+                                    $endTime = $appointment->end_time instanceof \Carbon\Carbon ? $appointment->end_time->format('H:i') : substr((string) $appointment->end_time, 0, 5);
+                                @endphp
                                 <tr>
                                     <td>
                                         <span class="branch-contact">
-                                            {{ \Carbon\Carbon::parse($appointment->start_time)->format('H:i') }} - {{ \Carbon\Carbon::parse($appointment->end_time)->format('H:i') }}
+                                            {{ $startTime }} - {{ $endTime }}
                                         </span>
                                     </td>
                                     <td>
                                         <div class="branch-name">
-                                            <div class="branch-avatar">{{ strtoupper(substr($appointment->customer->name ?? '?', 0, 1)) }}</div>
+                                            <div class="branch-avatar">{{ strtoupper(substr($appointment->customer?->name ?? '?', 0, 1)) }}</div>
                                             <div>
-                                                <strong>{{ $appointment->customer->name ?? 'Unknown' }}</strong>
+                                                <strong>{{ $appointment->customer?->name ?? 'Unknown' }}</strong>
                                             </div>
                                         </div>
                                     </td>
                                     <td>
                                         <span class="branch-contact">
-                                            {{ $appointment->service->name ?? 'Unknown' }}
+                                            {{ $appointment->service?->name ?? 'Unknown' }}
                                         </span>
                                     </td>
                                     <td>
                                         <span class="branch-contact">
-                                            {{ $appointment->staff->name ?? 'Unassigned' }}
+                                            {{ $appointment->staff?->name ?? 'Unassigned' }}
                                         </span>
                                     </td>
                                     <td>
-                                        <span class="status-badge {{ in_array($appointment->status, ['confirmed', 'completed']) ? 'active' : 'inactive' }}">
-                                            <span></span>
-                                            {{ ucfirst(str_replace('_', ' ', $appointment->status)) }}
+                                        <span class="branch-contact">
+                                            {{ $appointment->branch?->name ?? 'Unknown' }}
                                         </span>
+                                    </td>
+                                    <td>
+                                        <span class="status-badge {{ $badgeClass }}">
+                                            <span></span>
+                                            {{ ucfirst(str_replace('_', ' ', $statusStr)) }}
+                                        </span>
+                                    </td>
+                                    <td>
+                                        <div class="branch-actions">
+                                            @can('updateAppointment', $appointment)
+                                                <a href="{{ route('appointments.edit', $appointment) }}">Edit</a>
+                                            @else
+                                                <span style="color:#a0a2ae;font-size:11px">—</span>
+                                            @endcan
+                                        </div>
                                     </td>
                                 </tr>
                             @endforeach
@@ -136,8 +179,13 @@
         </div>
 
         <div class="quick-actions">
-            @if ($features['appointments'] ?? true)
-                <a href="{{ route('appointments.create') }}" class="quick-action" style="text-decoration:none;color:inherit">
+            @php
+                $hasAnyAction = false;
+            @endphp
+
+            @if (($features['appointments'] ?? true) && auth()->user()->can('createAppointment', App\Models\Appointment::class))
+                @php $hasAnyAction = true; @endphp
+                <a href="{{ route('appointments.create', auth()->user()->role === 'staff' && auth()->user()->branch_id ? ['branch_id' => auth()->user()->branch_id] : []) }}" class="quick-action" style="text-decoration:none;color:inherit">
                     <span class="quick-icon">◷</span>
                     <div>
                         <strong>Book appointment</strong>
@@ -146,7 +194,8 @@
                 </a>
             @endif
 
-            @if ($features['customers'] ?? true)
+            @if (($features['customers'] ?? true) && auth()->user()->can('createCustomer', App\Models\Customer::class))
+                @php $hasAnyAction = true; @endphp
                 <a href="{{ route('customers.create') }}" class="quick-action" style="text-decoration:none;color:inherit">
                     <span class="quick-icon">♙</span>
                     <div>
@@ -156,7 +205,8 @@
                 </a>
             @endif
 
-            @if ($features['staff'] ?? true)
+            @if (($features['staff'] ?? true) && auth()->user()->can('createStaff', App\Models\User::class))
+                @php $hasAnyAction = true; @endphp
                 <a href="{{ route('staff.create') }}" class="quick-action" style="text-decoration:none;color:inherit">
                     <span class="quick-icon">▣</span>
                     <div>
@@ -166,7 +216,8 @@
                 </a>
             @endif
 
-            @if ($features['services'] ?? true)
+            @if (($features['services'] ?? true) && auth()->user()->can('createService', App\Models\Service::class))
+                @php $hasAnyAction = true; @endphp
                 <a href="{{ route('services.create') }}" class="quick-action" style="text-decoration:none;color:inherit">
                     <span class="quick-icon">✂</span>
                     <div>
@@ -174,6 +225,12 @@
                         <small>Add to service catalog</small>
                     </div>
                 </a>
+            @endif
+
+            @if (! $hasAnyAction)
+                <div style="padding:16px;color:#858896;font-size:13px">
+                    No quick actions available.
+                </div>
             @endif
         </div>
     </section>
