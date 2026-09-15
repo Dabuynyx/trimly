@@ -34,7 +34,7 @@ use App\Http\Controllers\RegistrationController;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function (\Illuminate\Http\Request $request) {
-    $host = $request->getHost();
+    $host = preg_replace('/:\d+$/', '', (string) ($request->server('HTTP_HOST') ?: $request->getHost()));
     if ($host && ! in_array($host, ['localhost', '127.0.0.1', 'trimly.test', 'trimly.app'], true)) {
         $tenant = \App\Models\Tenant::where('domain', $host)
             ->where('status', 'active')
@@ -49,7 +49,7 @@ Route::get('/', function (\Illuminate\Http\Request $request) {
 });
 
 Route::get('/booking', function (\Illuminate\Http\Request $request) {
-    $host = $request->getHost();
+    $host = preg_replace('/:\d+$/', '', (string) ($request->server('HTTP_HOST') ?: $request->getHost()));
     if ($host && ! in_array($host, ['localhost', '127.0.0.1', 'trimly.test', 'trimly.app'], true)) {
         $tenant = \App\Models\Tenant::where('domain', $host)
             ->where('status', 'active')
@@ -64,7 +64,7 @@ Route::get('/booking', function (\Illuminate\Http\Request $request) {
 });
 
 Route::get('/portal', function (\Illuminate\Http\Request $request) {
-    $host = $request->getHost();
+    $host = preg_replace('/:\d+$/', '', (string) ($request->server('HTTP_HOST') ?: $request->getHost()));
     if ($host && ! in_array($host, ['localhost', '127.0.0.1', 'trimly.test', 'trimly.app'], true)) {
         $tenant = \App\Models\Tenant::where('domain', $host)
             ->where('status', 'active')
@@ -248,15 +248,19 @@ Route::middleware(['auth', 'tenant.user'])->group(function () {
 
     Route::middleware('feature:customers')->group(function () {
         Route::resource('customers', CustomerController::class)->except(['show']);
+        Route::post('/customers/{customer}/restore', [CustomerController::class, 'restore'])->name('customers.restore')->withTrashed();
     });
 
     Route::middleware('feature:services')->group(function () {
         Route::resource('services', ServiceController::class)->except(['show']);
         Route::patch('/services/{service}/toggle', [ServiceController::class, 'toggle'])->name('services.toggle');
+        Route::post('/services/{service}/restore', [ServiceController::class, 'restore'])->name('services.restore')->withTrashed();
     });
 
     Route::middleware('feature:appointments')->group(function () {
         Route::resource('appointments', AppointmentController::class)->except(['show']);
+        Route::post('/appointments/{appointment}/restore', [AppointmentController::class, 'restore'])->name('appointments.restore')->withTrashed();
+        Route::post('/appointments/{appointment}/archive', [AppointmentController::class, 'archive'])->name('appointments.archive');
     });
 
     Route::middleware('feature:payments')->group(function () {

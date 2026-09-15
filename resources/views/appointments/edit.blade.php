@@ -77,13 +77,20 @@
                         </select>
                     </div>
 
+                    @php
+                        $currentDate = old('date', is_object($appointment->date) ? $appointment->date->format('Y-m-d') : substr((string) $appointment->date, 0, 10));
+                        $currentStart = old('start_time', is_object($appointment->start_time) ? $appointment->start_time->format('H:i') : substr((string) $appointment->start_time, 0, 5));
+                        $currentEnd = old('end_time', is_object($appointment->end_time) ? $appointment->end_time->format('H:i') : substr((string) $appointment->end_time, 0, 5));
+                        $currentStatus = old('status', is_object($appointment->status) ? $appointment->status->value : (string) $appointment->status);
+                    @endphp
+
                     <div class="field">
                         <label for="date">Date</label>
                         <input
                             id="date"
                             type="date"
                             name="date"
-                            value="{{ old('date', $appointment->date) }}"
+                            value="{{ $currentDate }}"
                             required
                         >
                     </div>
@@ -94,7 +101,7 @@
                             id="start_time"
                             type="time"
                             name="start_time"
-                            value="{{ old('start_time', $appointment->start_time) }}"
+                            value="{{ $currentStart }}"
                             required
                         >
                     </div>
@@ -105,7 +112,7 @@
                             id="end_time"
                             type="time"
                             name="end_time"
-                            value="{{ old('end_time', $appointment->end_time) }}"
+                            value="{{ $currentEnd }}"
                             required
                         >
                     </div>
@@ -113,11 +120,11 @@
                     <div class="field">
                         <label for="status">Status</label>
                         <select id="status" name="status">
-                            <option value="pending" {{ old('status', $appointment->status) === 'pending' ? 'selected' : '' }}>Pending</option>
-                            <option value="confirmed" {{ old('status', $appointment->status) === 'confirmed' ? 'selected' : '' }}>Confirmed</option>
-                            <option value="completed" {{ old('status', $appointment->status) === 'completed' ? 'selected' : '' }}>Completed</option>
-                            <option value="cancelled" {{ old('status', $appointment->status) === 'cancelled' ? 'selected' : '' }}>Cancelled</option>
-                            <option value="no_show" {{ old('status', $appointment->status) === 'no_show' ? 'selected' : '' }}>No Show</option>
+                            <option value="pending" {{ $currentStatus === 'pending' ? 'selected' : '' }}>Pending</option>
+                            <option value="confirmed" {{ $currentStatus === 'confirmed' ? 'selected' : '' }}>Confirmed</option>
+                            <option value="completed" {{ $currentStatus === 'completed' ? 'selected' : '' }}>Completed</option>
+                            <option value="cancelled" {{ $currentStatus === 'cancelled' ? 'selected' : '' }}>Cancelled</option>
+                            <option value="no_show" {{ $currentStatus === 'no_show' ? 'selected' : '' }}>No Show</option>
                         </select>
                     </div>
 

@@ -15,6 +15,7 @@ use App\Policies\AuditLogPolicy;
 use App\Policies\BranchPolicy;
 use App\Policies\CustomerPolicy;
 use App\Policies\PaymentPolicy;
+use App\Policies\PlatformAdminPolicy;
 use App\Policies\ServicePolicy;
 use App\Policies\SettingPolicy;
 use App\Policies\StaffPolicy;
@@ -44,6 +45,7 @@ class AuthServiceProvider extends ServiceProvider
         Gate::define('createCustomer', [CustomerPolicy::class, 'create']);
         Gate::define('updateCustomer', [CustomerPolicy::class, 'update']);
         Gate::define('deleteCustomer', [CustomerPolicy::class, 'delete']);
+        Gate::define('restoreCustomer', [CustomerPolicy::class, 'restore']);
 
         Gate::define('viewAnyService', [ServicePolicy::class, 'viewAny']);
         Gate::define('viewService', [ServicePolicy::class, 'view']);
@@ -51,12 +53,14 @@ class AuthServiceProvider extends ServiceProvider
         Gate::define('updateService', [ServicePolicy::class, 'update']);
         Gate::define('deleteService', [ServicePolicy::class, 'delete']);
         Gate::define('toggleService', [ServicePolicy::class, 'toggle']);
+        Gate::define('restoreService', [ServicePolicy::class, 'restore']);
 
         Gate::define('viewAnyAppointment', [AppointmentPolicy::class, 'viewAny']);
         Gate::define('viewAppointment', [AppointmentPolicy::class, 'view']);
         Gate::define('createAppointment', [AppointmentPolicy::class, 'create']);
         Gate::define('updateAppointment', [AppointmentPolicy::class, 'update']);
         Gate::define('deleteAppointment', [AppointmentPolicy::class, 'delete']);
+        Gate::define('restoreAppointment', [AppointmentPolicy::class, 'restore']);
 
         Gate::define('viewAnyPayment', [PaymentPolicy::class, 'viewAny']);
         Gate::define('viewPayment', [PaymentPolicy::class, 'view']);
@@ -75,5 +79,8 @@ class AuthServiceProvider extends ServiceProvider
 
         Gate::define('viewAnyWebsiteSetting', [WebsiteSettingPolicy::class, 'viewAny']);
         Gate::define('updateWebsiteSetting', [WebsiteSettingPolicy::class, 'update']);
+
+        Gate::define('viewSecurityCenter', [PlatformAdminPolicy::class, 'viewSecurityCenter']);
+        Gate::define('viewSystemHealth', [PlatformAdminPolicy::class, 'viewSystemHealth']);
     }
 }

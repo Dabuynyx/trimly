@@ -31,4 +31,9 @@ class AppointmentPolicy
     {
         return (int) $user->tenant_id === (int) $appointment->tenant_id && in_array($user->role, ['manager'], true);
     }
+
+    public function restore(User $user, Appointment $appointment): bool
+    {
+        return (int) $user->tenant_id === (int) $appointment->tenant_id && in_array($user->role, ['manager'], true);
+    }
 }

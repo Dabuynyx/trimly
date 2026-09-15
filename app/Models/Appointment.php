@@ -7,13 +7,14 @@ use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Carbon\Carbon;
 use Illuminate\Support\Str;
 
 #[Fillable(['booking_reference', 'token', 'tenant_id', 'branch_id', 'customer_id', 'staff_id', 'service_id', 'date', 'start_time', 'end_time', 'status', 'price_cents', 'notes', 'created_by'])]
 #[Casts([
-    'date' => 'date',
+    'date' => 'date:Y-m-d',
     'start_time' => 'datetime:H:i',
     'end_time' => 'datetime:H:i',
     'status' => \App\Enums\AppointmentStatus::class,
@@ -21,6 +22,11 @@ use Illuminate\Support\Str;
 class Appointment extends Model
 {
     use HasFactory, SoftDeletes;
+
+    protected $casts = [
+        'date' => 'date:Y-m-d',
+        'status' => \App\Enums\AppointmentStatus::class,
+    ];
 
     protected static function booted(): void
     {
@@ -135,7 +141,7 @@ class Appointment extends Model
 
     public function customer(): BelongsTo
     {
-        return $this->belongsTo(Customer::class);
+        return $this->belongsTo(Customer::class)->withTrashed();
     }
 
     public function staff(): BelongsTo
@@ -145,7 +151,7 @@ class Appointment extends Model
 
     public function service(): BelongsTo
     {
-        return $this->belongsTo(Service::class);
+        return $this->belongsTo(Service::class)->withTrashed();
     }
 
     public function creator(): BelongsTo
@@ -153,8 +159,8 @@ class Appointment extends Model
         return $this->belongsTo(User::class, 'created_by');
     }
 
-    public function payment(): BelongsTo
+    public function payment(): HasOne
     {
-        return $this->belongsTo(Payment::class);
+        return $this->hasOne(Payment::class);
     }
 }

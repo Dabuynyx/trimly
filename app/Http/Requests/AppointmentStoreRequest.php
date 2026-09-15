@@ -22,9 +22,21 @@ class AppointmentStoreRequest extends FormRequest
 
         return [
             'branch_id' => ['required', Rule::exists('branches', 'id')->where('tenant_id', $tenantId)],
-            'customer_id' => ['required', Rule::exists('customers', 'id')->where('tenant_id', $tenantId)],
+            'customer_id' => [
+                'required',
+                Rule::exists('customers', 'id')
+                    ->where('tenant_id', $tenantId)
+                    ->whereNull('deleted_at')
+                    ->where('status', 'active'),
+            ],
             'staff_id' => ['required', Rule::exists('users', 'id')->where('tenant_id', $tenantId)],
-            'service_id' => ['required', Rule::exists('services', 'id')->where('tenant_id', $tenantId)],
+            'service_id' => [
+                'required',
+                Rule::exists('services', 'id')
+                    ->where('tenant_id', $tenantId)
+                    ->whereNull('deleted_at')
+                    ->where('status', 'active'),
+            ],
             'date' => ['required', 'date', 'after_or_equal:today'],
             'start_time' => ['required', 'date_format:H:i'],
             'end_time' => ['required', 'date_format:H:i', 'after:start_time'],
@@ -67,7 +79,7 @@ class AppointmentStoreRequest extends FormRequest
             $overlap = Appointment::query()
                 ->where('tenant_id', $tenantId)
                 ->where('staff_id', $staffId)
-                ->where('date', $date)
+                ->whereDate('date', $date)
                 ->where(function ($query) use ($startTime, $endTime) {
                     $query->where(function ($q) use ($startTime, $endTime) {
                         $q->where('start_time', '<', $endTime)

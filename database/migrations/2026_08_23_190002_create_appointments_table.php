@@ -30,7 +30,7 @@ return new class extends Migration
             $table->index(['tenant_id', 'staff_id', 'date']);
             $table->index(['tenant_id', 'customer_id']);
             $table->index(['tenant_id', 'status']);
-            $table->unique(['tenant_id', 'staff_id', 'date', 'start_time']);
+            // Unscoped unique index removed here in favor of partial unique index appointments_active_slot_unique
         });
     }
 
