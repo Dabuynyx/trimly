@@ -104,14 +104,14 @@ class ClientProvisioningTest extends TestCase
             'features' => ['branches', 'customers', 'services', 'staff', 'appointments'],
         ]);
 
-        $this->post('/logout');
+        $this->post('/workspace/logout');
 
-        $response = $this->post('/login', [
+        $response = $this->post('/workspace/login', [
             'email' => 'john2@classiccuts.com',
             'password' => 'password123',
         ]);
 
-        $response->assertRedirect('/dashboard');
+        $response->assertRedirect('/workspace/dashboard');
     }
 
     public function test_provisioned_client_defaults_to_asia_amman_timezone(): void

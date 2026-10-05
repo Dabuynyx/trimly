@@ -55,7 +55,7 @@
                         <label for="phone">Phone</label>
                         <input
                             id="phone"
-                            type="text"
+                            type="tel"
                             name="phone"
                             value="{{ old('phone') }}"
                             placeholder="+1 (555) 000-0000"

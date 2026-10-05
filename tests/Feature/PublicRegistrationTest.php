@@ -56,7 +56,7 @@ class PublicRegistrationTest extends TestCase
         $response->assertSee('Email address');
         $response->assertSee('Password');
         $response->assertSee('Confirm password');
-        $response->assertSee(route('login'));
+        $response->assertSee(route('workspace.login'));
     }
 
     // 2. Blocked when toggle is disabled
@@ -316,12 +316,12 @@ class PublicRegistrationTest extends TestCase
     {
         set_root_setting('general_allow_registration', true);
 
-        $response = $this->get('/login');
+        $response = $this->get('/workspace/login');
 
         $response->assertOk();
         $response->assertSee('New to Trimly?');
         $response->assertSee('Create your workspace');
-        $response->assertSee(route('register'));
+        $response->assertSee(route('workspace.register'));
     }
 
     // 12. Login page hides registration link when disabled
@@ -329,11 +329,11 @@ class PublicRegistrationTest extends TestCase
     {
         set_root_setting('general_allow_registration', false);
 
-        $response = $this->get('/login');
+        $response = $this->get('/workspace/login');
 
         $response->assertOk();
         $response->assertDontSee('New to Trimly?');
-        $response->assertDontSee(route('register'));
+        $response->assertDontSee(route('workspace.register'));
     }
 
     // 13. System Settings toggle persists and changes registration behavior

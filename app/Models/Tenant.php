@@ -55,9 +55,48 @@ class Tenant extends Model
         return $this->hasMany(User::class);
     }
 
+    public function customers(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(Customer::class);
+    }
+
+    public function appointments(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(Appointment::class);
+    }
+
+    public function services(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(Service::class);
+    }
+
     public function websiteSettings()
     {
         return $this->hasMany(WebsiteSetting::class);
+    }
+
+    public function reviews(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(Review::class);
+    }
+
+    public function media(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(TenantMedia::class);
+    }
+
+    public function websiteSettingsMap(): \Illuminate\Support\Collection
+    {
+        if ($this->relationLoaded('websiteSettings')) {
+            return $this->websiteSettings->pluck('value', 'key');
+        }
+
+        return WebsiteSetting::query()->where('tenant_id', $this->id)->pluck('value', 'key');
+    }
+
+    public function getWebsiteSetting(string $key, mixed $default = null): mixed
+    {
+        return $this->websiteSettingsMap()->get($key, $default);
     }
 
     public function settings()

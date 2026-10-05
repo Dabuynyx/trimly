@@ -20,7 +20,29 @@ return Application::configure(basePath: dirname(__DIR__))
             'tenant.user' => \App\Http\Middleware\EnsureTenantUser::class,
             'customer.user' => \App\Http\Middleware\EnsureCustomerUser::class,
             'guest' => \App\Http\Middleware\TrimlyRedirectIfAuthenticated::class,
+            'platform.domain' => \App\Http\Middleware\EnsurePlatformDomain::class,
         ]);
+
+        $middleware->redirectGuestsTo(function (Request $request): string {
+            $domainTenant = \App\Services\TenantDomainService::resolveTenantFromHost($request);
+            if ($domainTenant) {
+                return route('customer.login', $domainTenant->slug);
+            }
+
+            if ($request->is('portal/*')) {
+                $segments = $request->segments();
+                if (isset($segments[1])) {
+                    return route('customer.login', $segments[1]);
+                }
+            }
+
+            return route('workspace.login');
+        });
+
+        $middleware->prependToPriorityList(
+            \Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests::class,
+            \App\Http\Middleware\EnsurePlatformDomain::class
+        );
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(

@@ -49,24 +49,27 @@ class TrimlyRedirectIfAuthenticated
             return route('platform.dashboard');
         }
 
-        if ($user && $user->role === 'customer' && $user->tenant) {
-            return route('customer.dashboard', $user->tenant->slug);
+        if ($user && in_array($user->role, ['manager', 'staff'], true)) {
+            return route('workspace.dashboard');
         }
 
-        foreach (['dashboard', 'home'] as $uri) {
-            if (Route::has($uri)) {
-                return route($uri);
+        if ($user && $user->role === 'customer') {
+            if ($user->tenant && $user->tenant->status === 'active' && $user->tenant->is_active) {
+                return route('customer.dashboard', $user->tenant->slug);
+            }
+            if ($user->tenant) {
+                return route('customer.login', $user->tenant->slug);
             }
         }
 
-        $routes = Route::getRoutes()->get('GET');
-
-        foreach (['dashboard', 'home'] as $uri) {
-            if (isset($routes[$uri])) {
-                return '/'.$uri;
-            }
+        if (Route::has('workspace.dashboard')) {
+            return route('workspace.dashboard');
         }
 
-        return '/';
+        if (Route::has('dashboard')) {
+            return route('dashboard');
+        }
+
+        return '/workspace/login';
     }
 }

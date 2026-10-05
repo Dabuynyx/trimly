@@ -37,4 +37,13 @@ class AuditLogController extends Controller
 
         return view('audit.index', compact('logs'));
     }
+
+    public function show(Request $request, AuditLog $auditLog): View
+    {
+        $this->authorize('view', $auditLog);
+
+        $auditLog->load('user');
+
+        return view('audit.show', compact('auditLog'));
+    }
 }

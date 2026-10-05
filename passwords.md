@@ -19,7 +19,7 @@
 ## Demo Workspace
 
 - Email: demo@trimly.test
-- Password: TrimlyDemo!2026
+- Password: Demo2026
 - Role: manager
 - Area: /dashboard
 - Tenant: Trimly Demo Tenant (tenant_id = 1)

@@ -126,7 +126,7 @@ class DashboardTest extends TestCase
 
     public function test_dashboard_requires_authentication(): void
     {
-        $this->get('/dashboard')->assertRedirect('/login');
+        $this->get('/dashboard')->assertRedirect('/workspace/login');
     }
 
     public function test_dashboard_tenant_isolation_business_name(): void

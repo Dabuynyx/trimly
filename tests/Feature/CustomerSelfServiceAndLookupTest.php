@@ -122,6 +122,19 @@ class CustomerSelfServiceAndLookupTest extends TestCase
         ]));
     }
 
+    public function test_guest_lookup_with_reference_only_redirects_to_management(): void
+    {
+        $response = $this->post('/booking/apex-barbers/lookup', [
+            'booking_reference' => $this->appointment->booking_reference,
+        ]);
+
+        $response->assertRedirect(route('booking.manage', [
+            'tenant' => 'apex-barbers',
+            'reference' => $this->appointment->booking_reference,
+            'token' => $this->appointment->token,
+        ]));
+    }
+
     public function test_guest_lookup_with_wrong_phone_or_reference_fails_without_enumeration(): void
     {
         $response = $this->post('/booking/apex-barbers/lookup', [

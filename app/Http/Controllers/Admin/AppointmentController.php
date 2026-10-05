@@ -35,10 +35,23 @@ class AppointmentController extends Controller
 
         $query = Appointment::query()
             ->where('tenant_id', $tenantId)
-            ->with(['customer', 'staff', 'service', 'branch']);
+            ->with(['customer', 'staff', 'service', 'branch', 'payment']);
 
         if ($isArchived) {
             $query->onlyTrashed();
+        }
+
+        if ($request->filled('search')) {
+            $search = trim($request->search);
+            $query->where(function ($q) use ($search) {
+                $q->whereHas('customer', function ($cq) use ($search) {
+                    $cq->where('name', 'like', '%' . $search . '%')
+                       ->orWhere('email', 'like', '%' . $search . '%')
+                       ->orWhere('phone', 'like', '%' . $search . '%');
+                })->orWhereHas('service', function ($sq) use ($search) {
+                    $sq->where('name', 'like', '%' . $search . '%');
+                });
+            });
         }
 
         if ($request->filled('date')) {
@@ -61,7 +74,17 @@ class AppointmentController extends Controller
             ->paginate(20)
             ->withQueryString();
 
-        return view('appointments.index', compact('appointments', 'isArchived', 'activeCount', 'archivedCount', 'tab'));
+        $branches = Branch::query()
+            ->where('tenant_id', $tenantId)
+            ->where('is_active', true)
+            ->get();
+
+        $staffMembers = User::query()
+            ->where('tenant_id', $tenantId)
+            ->where('is_active', true)
+            ->get();
+
+        return view('appointments.index', compact('appointments', 'isArchived', 'activeCount', 'archivedCount', 'tab', 'branches', 'staffMembers'));
     }
 
     public function create(): View
@@ -177,9 +200,89 @@ class AppointmentController extends Controller
             'after' => $appointment->only(['status', 'date', 'start_time', 'end_time', 'price_cents', 'notes', 'branch_id', 'customer_id', 'staff_id', 'service_id']),
         ]);
 
+        $statusVal = is_object($appointment->status) ? $appointment->status->value : (string) $appointment->status;
+        $appointment->load('payment');
+        $isPaid = $appointment->payment && ($appointment->payment->status === \App\Enums\PaymentStatus::Paid || (string) $appointment->payment->status === 'paid');
+
+        if ($statusVal === 'completed' && $isPaid) {
+            $this->performArchive($appointment);
+
+            return redirect()
+                ->route('appointments.index', ['tab' => 'archived'])
+                ->with('success', 'Appointment marked as Done & Paid — automatically archived from active schedule.');
+        }
+
         return redirect()
             ->route('appointments.index')
             ->with('success', 'Appointment updated successfully.');
+    }
+
+    public function updateStatus(Request $request, Appointment $appointment): RedirectResponse
+    {
+        $this->authorize('updateAppointment', $appointment);
+
+        $validated = $request->validate([
+            'status' => ['required', 'string', 'in:pending,confirmed,rescheduled,checked_in,completed,cancelled,no_show'],
+            'record_payment' => ['nullable', 'boolean'],
+            'payment_method' => ['nullable', 'string', 'in:cash,card,other'],
+        ]);
+
+        $oldStatus = is_object($appointment->status) ? $appointment->status->value : $appointment->status;
+        $newStatus = $validated['status'];
+
+        $appointment->update([
+            'status' => $newStatus,
+        ]);
+
+        $this->logAudit('appointment_status_updated', $appointment, [
+            'from' => $oldStatus,
+            'to' => $newStatus,
+        ]);
+
+        // If requested to mark as paid or record payment
+        if (! empty($validated['record_payment']) && ! $appointment->payment) {
+            $amountCents = $appointment->price_cents ?? ($appointment->service?->price_cents ?? 0);
+            if ($amountCents > 0) {
+                $payment = \App\Models\Payment::create([
+                    'tenant_id' => auth()->user()->tenant_id,
+                    'appointment_id' => $appointment->id,
+                    'amount_cents' => $amountCents,
+                    'method' => $validated['payment_method'] ?? 'cash',
+                    'status' => 'paid',
+                    'paid_at' => now(),
+                    'recorded_by' => auth()->id(),
+                ]);
+
+                $this->logAudit('payment_created', $payment, [
+                    'amount_cents' => $amountCents,
+                    'status' => 'paid',
+                    'auto_recorded' => true,
+                ]);
+
+                $appointment->load('payment');
+            }
+        }
+
+        $isPaid = $appointment->payment && ($appointment->payment->status === \App\Enums\PaymentStatus::Paid || (string) $appointment->payment->status === 'paid');
+
+        // If both conditions are met: Done/Completed AND Paid, auto-archive to keep overview & active list clear
+        if ($newStatus === 'completed' && $isPaid) {
+            $this->performArchive($appointment);
+
+            return back()->with('success', 'Appointment marked as Done & Paid — automatically archived from active schedule.');
+        }
+
+        $statusLabel = match ($newStatus) {
+            'confirmed' => 'Confirmed',
+            'rescheduled' => 'Rescheduled',
+            'checked_in' => 'Checked In',
+            'completed' => 'Done',
+            'cancelled' => 'Cancelled',
+            'no_show' => 'No-Show',
+            default => 'Pending',
+        };
+
+        return back()->with('success', "Appointment status updated to {$statusLabel}.");
     }
 
     public function destroy(Appointment $appointment): RedirectResponse
@@ -190,6 +293,27 @@ class AppointmentController extends Controller
     public function archive(Appointment $appointment): RedirectResponse
     {
         return $this->performArchive($appointment);
+    }
+
+    public function forceDestroy(Request $request, Appointment $appointment): RedirectResponse
+    {
+        $this->authorize('deleteAppointment', $appointment);
+
+        $this->logAudit('appointment_force_deleted', $appointment, [
+            'action' => 'force_delete',
+        ]);
+
+        $appointment->forceDelete();
+
+        $tab = $request->query('tab');
+        $returnTo = $request->query('return_to');
+        if ($returnTo && str_starts_with($returnTo, '/')) {
+            return redirect($returnTo)->with('success', 'Appointment deleted permanently.');
+        }
+
+        return redirect()
+            ->route('appointments.index', $tab ? ['tab' => $tab] : [])
+            ->with('success', 'Appointment deleted permanently.');
     }
 
     protected function performArchive(Appointment $appointment): RedirectResponse
@@ -212,7 +336,7 @@ class AppointmentController extends Controller
             ->with('success', 'Appointment archived successfully.');
     }
 
-    public function restore(Appointment $appointment): RedirectResponse
+    public function restore(Request $request, Appointment $appointment): RedirectResponse
     {
         $this->authorize('restoreAppointment', $appointment);
 
@@ -222,33 +346,34 @@ class AppointmentController extends Controller
             abort(403, 'Unauthorized action.');
         }
 
+        $returnTo = $request->query('return_to');
+        $errorRedirect = ($returnTo && str_starts_with($returnTo, '/'))
+            ? redirect($returnTo)
+            : redirect()->route('appointments.index', ['tab' => 'archived']);
+
         $branch = Branch::where('tenant_id', $tenantId)->find($appointment->branch_id);
         if (! $branch || ! $branch->is_active) {
-            return redirect()
-                ->route('appointments.index', ['tab' => 'archived'])
+            return $errorRedirect
                 ->with('error', 'Cannot restore appointment: The assigned branch no longer exists or is inactive.');
         }
 
         $customer = Customer::where('tenant_id', $tenantId)->find($appointment->customer_id);
         $customerStatus = $customer ? (is_object($customer->status) ? $customer->status->value : (string) $customer->status) : null;
         if (! $customer || $customerStatus !== 'active') {
-            return redirect()
-                ->route('appointments.index', ['tab' => 'archived'])
+            return $errorRedirect
                 ->with('error', 'Cannot restore appointment: The customer no longer exists or is inactive.');
         }
 
         $staff = User::where('tenant_id', $tenantId)->find($appointment->staff_id);
         if (! $staff || ! $staff->is_active) {
-            return redirect()
-                ->route('appointments.index', ['tab' => 'archived'])
+            return $errorRedirect
                 ->with('error', 'Cannot restore appointment: The assigned staff member is no longer active.');
         }
 
         $service = Service::where('tenant_id', $tenantId)->find($appointment->service_id);
         $serviceStatus = $service ? (is_object($service->status) ? $service->status->value : (string) $service->status) : null;
         if (! $service || $serviceStatus !== 'active') {
-            return redirect()
-                ->route('appointments.index', ['tab' => 'archived'])
+            return $errorRedirect
                 ->with('error', 'Cannot restore appointment: The assigned service no longer exists or is inactive.');
         }
 
@@ -257,13 +382,13 @@ class AppointmentController extends Controller
         $startTime = is_object($appointment->start_time) ? $appointment->start_time->format('H:i') : substr((string) $appointment->start_time, 0, 5);
         $endTime = is_object($appointment->end_time) ? $appointment->end_time->format('H:i') : substr((string) $appointment->end_time, 0, 5);
 
-        if (in_array($statusVal, ['pending', 'confirmed'], true)) {
+        if (in_array($statusVal, ['pending', 'confirmed', 'rescheduled', 'checked_in'], true)) {
             $conflict = Appointment::query()
                 ->where('tenant_id', $tenantId)
                 ->where('staff_id', $appointment->staff_id)
                 ->whereDate('date', $dateStr)
                 ->where('id', '!=', $appointment->id)
-                ->whereIn('status', ['pending', 'confirmed'])
+                ->whereIn('status', ['pending', 'confirmed', 'rescheduled', 'checked_in'])
                 ->where(function ($q) use ($startTime, $endTime) {
                     $q->where('start_time', '<', $endTime)
                       ->where('end_time', '>', $startTime);
@@ -271,8 +396,7 @@ class AppointmentController extends Controller
                 ->exists();
 
             if ($conflict) {
-                return redirect()
-                    ->route('appointments.index', ['tab' => 'archived'])
+                return $errorRedirect
                     ->with('error', "Cannot restore appointment: A scheduling conflict exists with another active appointment for {$staff->name} at this time.");
             }
         }
@@ -284,6 +408,10 @@ class AppointmentController extends Controller
             'status' => $statusVal,
             'date' => $dateStr,
         ]);
+
+        if ($returnTo && str_starts_with($returnTo, '/')) {
+            return redirect($returnTo)->with('success', 'Appointment restored successfully.');
+        }
 
         return redirect()
             ->route('appointments.index')

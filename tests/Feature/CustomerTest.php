@@ -45,7 +45,7 @@ class CustomerTest extends TestCase
     {
         $response = $this->get('/customers');
 
-        $response->assertRedirect('/login');
+        $response->assertRedirect('/workspace/login');
     }
 
     public function test_manager_can_create_customer(): void
@@ -267,5 +267,111 @@ class CustomerTest extends TestCase
 
         // Appointment edit view should still render without error and show the customer name
         $this->get("/appointments/{$appointment->id}/edit")->assertOk()->assertSee('Appt Customer Unique');
+    }
+
+    public function test_manager_can_force_delete_customer(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+        $user = User::query()->where('email', 'demo@trimly.test')->firstOrFail();
+        $this->signIn($user);
+
+        $customer = Customer::factory()->create([
+            'tenant_id' => $user->tenant_id,
+            'name' => 'To Be Force Deleted',
+        ]);
+
+        $this->delete("/customers/{$customer->id}");
+        $this->assertSoftDeleted('customers', ['id' => $customer->id]);
+
+        $forceResp = $this->delete("/customers/{$customer->id}/force");
+        $forceResp->assertRedirect();
+        $this->assertDatabaseMissing('customers', ['id' => $customer->id]);
+    }
+
+    public function test_cannot_create_customer_with_duplicate_email_or_phone_in_same_tenant(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+        $user = User::query()->where('email', 'demo@trimly.test')->firstOrFail();
+        $this->signIn($user);
+
+        Customer::create([
+            'tenant_id' => $user->tenant_id,
+            'name' => 'Existing Customer',
+            'email' => 'duplicate@example.com',
+            'phone' => '+15551112222',
+            'status' => 'active',
+        ]);
+
+        // Duplicate email
+        $resEmail = $this->post('/customers', [
+            'name' => 'New Customer A',
+            'email' => 'duplicate@example.com',
+            'phone' => '+15559990001',
+            'status' => 'active',
+        ]);
+        $resEmail->assertSessionHasErrors(['email' => 'This email is already registered.']);
+
+        // Duplicate phone
+        $resPhone = $this->post('/customers', [
+            'name' => 'New Customer B',
+            'email' => 'unique-b@example.com',
+            'phone' => '+15551112222',
+            'status' => 'active',
+        ]);
+        $resPhone->assertSessionHasErrors(['phone' => 'This phone number is already registered.']);
+    }
+
+    public function test_cannot_update_customer_with_duplicate_email_or_phone_in_same_tenant(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+        $user = User::query()->where('email', 'demo@trimly.test')->firstOrFail();
+        $this->signIn($user);
+
+        $customer1 = Customer::create([
+            'tenant_id' => $user->tenant_id,
+            'name' => 'Customer 1',
+            'email' => 'c1@example.com',
+            'phone' => '+15551110001',
+            'status' => 'active',
+        ]);
+
+        $customer2 = Customer::create([
+            'tenant_id' => $user->tenant_id,
+            'name' => 'Customer 2',
+            'email' => 'c2@example.com',
+            'phone' => '+15551110002',
+            'status' => 'active',
+        ]);
+
+        // Updating customer 2 with customer 1's email
+        $resEmail = $this->put("/customers/{$customer2->id}", [
+            'name' => 'Customer 2 Updated',
+            'email' => 'c1@example.com',
+            'phone' => '+15551110002',
+            'status' => 'active',
+        ]);
+        $resEmail->assertSessionHasErrors(['email' => 'This email is already registered.']);
+
+        // Updating customer 2 with customer 1's phone
+        $resPhone = $this->put("/customers/{$customer2->id}", [
+            'name' => 'Customer 2 Updated',
+            'email' => 'c2@example.com',
+            'phone' => '+15551110001',
+            'status' => 'active',
+        ]);
+        $resPhone->assertSessionHasErrors(['phone' => 'This phone number is already registered.']);
+
+        // Keeping own details succeeds
+        $resSelf = $this->put("/customers/{$customer2->id}", [
+            'name' => 'Customer 2 Renamed',
+            'email' => 'c2@example.com',
+            'phone' => '+15551110002',
+            'status' => 'active',
+        ]);
+        $resSelf->assertRedirect('/customers');
+        $this->assertDatabaseHas('customers', [
+            'id' => $customer2->id,
+            'name' => 'Customer 2 Renamed',
+        ]);
     }
 }

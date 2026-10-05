@@ -140,8 +140,8 @@ class CustomerInterfaceMaintenanceLockTest extends TestCase
         $this->get('/trimly-root/maintenance')->assertOk();
         $this->get('/trimly-root/clients')->assertOk();
 
-        // Root can also access /login and is redirected to root console
-        $this->get('/login')->assertRedirect('/trimly-root');
+        // Root can also access /workspace/login and is redirected to root console
+        $this->get('/workspace/login')->assertRedirect('/trimly-root');
 
         // Root can inspect customer pages without being blocked
         $this->get('/booking/' . $this->tenant->slug)->assertOk();
@@ -201,9 +201,9 @@ class CustomerInterfaceMaintenanceLockTest extends TestCase
         $customDomainResponse->assertStatus(503);
         $customDomainResponse->assertSee('Under Maintenance');
 
-        // Main domain root route / redirects to /login (which is open for root auth)
+        // Main domain root route / redirects to /workspace/login (which is open for root auth)
         $mainDomainResponse = $this->get('http://trimly.test/');
-        $mainDomainResponse->assertRedirect('/login');
+        $mainDomainResponse->assertRedirect('/workspace/login');
     }
 
     /**
@@ -375,7 +375,7 @@ class CustomerInterfaceMaintenanceLockTest extends TestCase
         $htmlResponse->assertSee('Online booking and customer services are temporarily unavailable');
         $htmlResponse->assertSee('Please check back shortly.');
         $htmlResponse->assertDontSee('Return to Login');
-        $htmlResponse->assertDontSee(route('login'));
+        $htmlResponse->assertDontSee(route('workspace.login'));
 
         // Non-browser / JSON request receives 503 JSON with structured message
         $jsonResponse = $this->getJson('/booking/' . $slug);
@@ -460,7 +460,7 @@ class CustomerInterfaceMaintenanceLockTest extends TestCase
             $res->assertStatus(503);
             $res->assertViewIs('maintenance');
             $res->assertDontSee('Return to Login');
-            $res->assertDontSee(route('login'));
+            $res->assertDontSee(route('workspace.login'));
             $res->assertDontSee('/dashboard');
             $res->assertDontSee('/trimly-root');
             $res->assertSee('Please check back shortly.');
@@ -480,7 +480,7 @@ class CustomerInterfaceMaintenanceLockTest extends TestCase
             $res->assertStatus(503);
             $res->assertViewIs('maintenance');
             $res->assertDontSee('Return to Login');
-            $res->assertDontSee(route('login'));
+            $res->assertDontSee(route('workspace.login'));
             $res->assertDontSee('/dashboard');
             $res->assertSee('Please check back shortly.');
         }
@@ -499,7 +499,7 @@ class CustomerInterfaceMaintenanceLockTest extends TestCase
         $res->assertStatus(503);
         $res->assertViewIs('maintenance');
         $res->assertSee('Return to Login');
-        $res->assertSee(route('login'));
+        $res->assertSee(route('workspace.login'));
         $res->assertSee('Tenant workspaces are temporarily unavailable.');
     }
 }

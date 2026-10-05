@@ -189,7 +189,7 @@ class TenantStatusEnforcementTest extends TestCase
         $tenant = $this->seedDemoTenant();
         $tenant->update(['status' => 'inactive']);
 
-        $response = $this->post('/login', [
+        $response = $this->post('/workspace/login', [
             'email' => 'demo@trimly.test',
             'password' => 'TrimlyDemo!2026',
         ]);
@@ -203,7 +203,7 @@ class TenantStatusEnforcementTest extends TestCase
         $tenant = $this->seedDemoTenant();
         $tenant->update(['status' => 'suspended']);
 
-        $response = $this->post('/login', [
+        $response = $this->post('/workspace/login', [
             'email' => 'demo@trimly.test',
             'password' => 'TrimlyDemo!2026',
         ]);

@@ -27,6 +27,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 class CustomerPortalController extends Controller
@@ -47,6 +48,11 @@ class CustomerPortalController extends Controller
             ->where('status', 'active')
             ->where('is_active', true)
             ->firstOrFail();
+
+        $domainTenant = \App\Services\TenantDomainService::resolveTenantFromHost(request());
+        if ($domainTenant && (int) $domainTenant->id !== (int) $tenant->id) {
+            abort(404);
+        }
 
         $tenant->load('websiteSettings');
 
@@ -113,7 +119,15 @@ class CustomerPortalController extends Controller
             'customer_user_id' => $user->id,
         ], 'authentication');
 
-        return redirect()->intended(route('customer.dashboard', $tenant->slug));
+        $intended = session()->pull('url.intended');
+        if ($intended) {
+            $intendedPath = parse_url($intended, PHP_URL_PATH) ?? '';
+            if (str_starts_with($intendedPath, "/portal/{$tenant->slug}")) {
+                return redirect()->to($intended);
+            }
+        }
+
+        return redirect()->route('customer.dashboard', $tenant->slug);
     }
 
     public function showRegister(Request $request, string $slug): View|RedirectResponse
@@ -141,57 +155,79 @@ class CustomerPortalController extends Controller
             'password' => ['required', 'string', 'min:8', 'confirmed'],
         ]);
 
-        // Ensure email is unique per tenant for customers
+        $validated['email'] = strtolower(trim($validated['email']));
+        $validated['phone'] = trim($validated['phone']);
+
+        // Check if user account with this email already exists
         $existingUser = User::query()
-            ->where('tenant_id', $tenant->id)
             ->where('email', $validated['email'])
             ->first();
 
         if ($existingUser) {
             return back()
-                ->withErrors(['email' => 'An account with this email already exists for this barbershop. Please sign in instead.'])
+                ->withErrors(['email' => 'This email is already registered.'])
                 ->withInput();
         }
 
-        $user = DB::transaction(function () use ($tenant, $validated) {
-            $user = User::create([
-                'name' => $validated['name'],
-                'email' => $validated['email'],
-                'password' => Hash::make($validated['password']),
-                'tenant_id' => $tenant->id,
-                'role' => 'customer',
-                'is_active' => true,
-            ]);
+        // Check if phone number is already registered to a user account
+        $existingCustomerUser = Customer::query()
+            ->where('tenant_id', $tenant->id)
+            ->where('phone', $validated['phone'])
+            ->whereNotNull('user_id')
+            ->first();
 
-            // Link to existing customer record if phone or email matches, or create new
-            $customer = Customer::query()
-                ->where('tenant_id', $tenant->id)
-                ->where(function ($q) use ($validated) {
-                    $q->where('phone', $validated['phone'])
-                      ->orWhere('email', $validated['email']);
-                })
-                ->first();
+        if ($existingCustomerUser) {
+            return back()
+                ->withErrors(['phone' => 'This phone number is already registered.'])
+                ->withInput();
+        }
 
-            if ($customer) {
-                $customer->update([
-                    'user_id' => $user->id,
+        try {
+            $user = DB::transaction(function () use ($tenant, $validated) {
+                $user = User::create([
                     'name' => $validated['name'],
                     'email' => $validated['email'],
-                    'phone' => $validated['phone'],
-                ]);
-            } else {
-                Customer::create([
+                    'password' => Hash::make($validated['password']),
                     'tenant_id' => $tenant->id,
-                    'user_id' => $user->id,
-                    'name' => $validated['name'],
-                    'email' => $validated['email'],
-                    'phone' => $validated['phone'],
-                    'status' => 'active',
+                    'role' => 'customer',
+                    'is_active' => true,
                 ]);
-            }
 
-            return $user;
-        });
+                // Link to existing customer record if phone or email matches, or create new
+                $customer = Customer::query()
+                    ->where('tenant_id', $tenant->id)
+                    ->where(function ($q) use ($validated) {
+                        $q->where('phone', $validated['phone'])
+                          ->orWhere('email', $validated['email']);
+                    })
+                    ->first();
+
+                if ($customer) {
+                    $customer->update([
+                        'user_id' => $user->id,
+                        'name' => $validated['name'],
+                        'email' => $validated['email'],
+                        'phone' => $validated['phone'],
+                        'status' => 'active',
+                    ]);
+                } else {
+                    Customer::create([
+                        'tenant_id' => $tenant->id,
+                        'user_id' => $user->id,
+                        'name' => $validated['name'],
+                        'email' => $validated['email'],
+                        'phone' => $validated['phone'],
+                        'status' => 'active',
+                    ]);
+                }
+
+                return $user;
+            });
+        } catch (\Illuminate\Database\QueryException $e) {
+            return back()
+                ->withErrors(['email' => 'An account with this email already exists. Please sign in instead.'])
+                ->withInput();
+        }
 
         Auth::login($user);
         $request->session()->regenerate();
@@ -330,7 +366,7 @@ class CustomerPortalController extends Controller
                     'Appointment Cancelled',
                     "Appointment {$appointment->booking_reference} for {$user->name} has been cancelled.",
                     'appointment',
-                    route('appointments.index')
+                    \App\Services\TenantDomainService::workspaceUrl('/workspace/appointments', $request)
                 );
             }
         } catch (\Throwable $e) {
@@ -400,8 +436,13 @@ class CustomerPortalController extends Controller
         $duration = (int) $appointment->service->duration_minutes;
         $newEnd = Carbon::createFromFormat('H:i', $newStart)->addMinutes($duration)->format('H:i');
 
+        $tenantTz = $tenant->getSetting('timezone', 'Asia/Amman');
+        if (! in_array($tenantTz, \DateTimeZone::listIdentifiers(), true)) {
+            $tenantTz = 'Asia/Amman';
+        }
+
         // Prevent rescheduling into the past
-        if ($newDate === Carbon::today()->toDateString() && $newStart <= Carbon::now()->format('H:i')) {
+        if ($newDate === Carbon::today($tenantTz)->toDateString() && $newStart <= Carbon::now($tenantTz)->format('H:i')) {
             return back()->with('error', 'Selected time has already passed. Please select a future time.');
         }
 
@@ -524,26 +565,96 @@ class CustomerPortalController extends Controller
 
         $validated = $request->validate([
             'name' => ['required', 'string', 'max:255'],
-            'phone' => ['required', 'string', 'max:50'],
+            'email' => [
+                'nullable',
+                'string',
+                'email',
+                'max:255',
+                Rule::unique('users', 'email')->ignore($user->id),
+                Rule::unique('customers', 'email')
+                    ->where(fn ($q) => $q->where('tenant_id', $tenant->id)->whereNull('deleted_at'))
+                    ->ignore($customer?->id),
+            ],
+            'phone' => [
+                'required',
+                'string',
+                'max:50',
+                Rule::unique('customers', 'phone')
+                    ->where(fn ($q) => $q->where('tenant_id', $tenant->id)->whereNull('deleted_at'))
+                    ->ignore($customer?->id),
+            ],
+            'notes' => ['nullable', 'string', 'max:1000'],
+            'avatar' => ['nullable', 'image', 'mimes:jpeg,png,jpg,webp', 'max:5120'],
+            'avatar_cropped' => ['nullable', 'string'],
+            'remove_avatar' => ['nullable', 'boolean'],
             'current_password' => ['nullable', 'required_with:new_password', 'current_password'],
             'new_password' => ['nullable', 'string', 'min:8', 'confirmed'],
+        ], [
+            'email.unique' => 'This email is already registered.',
+            'phone.unique' => 'This phone number is already registered.',
         ]);
 
         $user->name = $validated['name'];
+        if (! empty($validated['email'])) {
+            $user->email = strtolower(trim($validated['email']));
+        }
         if (! empty($validated['new_password'])) {
             $user->password = Hash::make($validated['new_password']);
         }
+
+        // Handle Customer Avatar Upload / Cropped / Removal
+        if ($request->boolean('remove_avatar')) {
+            if ($user->avatar_path && \Illuminate\Support\Facades\Storage::disk('public')->exists($user->avatar_path)) {
+                \Illuminate\Support\Facades\Storage::disk('public')->delete($user->avatar_path);
+            }
+            $user->avatar_path = null;
+        } elseif ($request->filled('avatar_cropped') && str_starts_with($request->input('avatar_cropped'), 'data:image/')) {
+            $croppedData = $request->input('avatar_cropped');
+            $parts = explode(',', $croppedData, 2);
+            if (count($parts) === 2) {
+                $rawImage = base64_decode($parts[1]);
+                if ($rawImage !== false) {
+                    $ext = 'jpg';
+                    if (str_contains($parts[0], 'image/png')) {
+                        $ext = 'png';
+                    } elseif (str_contains($parts[0], 'image/webp')) {
+                        $ext = 'webp';
+                    }
+
+                    $filename = 'avatars/customer_' . $user->id . '_' . time() . '_' . \Illuminate\Support\Str::random(8) . '.' . $ext;
+
+                    if ($user->avatar_path && \Illuminate\Support\Facades\Storage::disk('public')->exists($user->avatar_path)) {
+                        \Illuminate\Support\Facades\Storage::disk('public')->delete($user->avatar_path);
+                    }
+
+                    \Illuminate\Support\Facades\Storage::disk('public')->put($filename, $rawImage);
+                    $user->avatar_path = $filename;
+                }
+            }
+        } elseif ($request->hasFile('avatar')) {
+            if ($user->avatar_path && \Illuminate\Support\Facades\Storage::disk('public')->exists($user->avatar_path)) {
+                \Illuminate\Support\Facades\Storage::disk('public')->delete($user->avatar_path);
+            }
+            $user->avatar_path = $request->file('avatar')->store('avatars', 'public');
+        }
+
         $user->save();
 
         if ($customer) {
-            $customer->update([
+            $customerData = [
                 'name' => $validated['name'],
-                'phone' => $validated['phone'],
-            ]);
+                'phone' => trim($validated['phone']),
+                'notes' => array_key_exists('notes', $validated) ? (filled($validated['notes']) ? trim($validated['notes']) : null) : $customer->notes,
+            ];
+            if (! empty($validated['email'])) {
+                $customerData['email'] = strtolower(trim($validated['email']));
+            }
+            $customer->update($customerData);
         }
 
         $this->logAudit('customer_profile_updated', $user, [
             'tenant_id' => $tenant->id,
+            'email' => $user->email,
         ], 'client_management');
 
         return back()->with('success', 'Profile updated successfully.');

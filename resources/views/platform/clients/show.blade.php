@@ -1,15 +1,35 @@
 @extends('platform.layouts.app')
 
 @section('title', $tenant->name)
-@section('heading', $tenant->name)
+@section('eyebrow', 'CLIENT WORKSPACE')
+@section('heading', 'Client Details')
 
 @section('content')
-<div class="page-toolbar">
-    <div>
-        <p class="page-description">Client workspace details and management.</p>
+<div class="client-header-banner">
+    <div class="client-header-title-area">
+        <div class="client-header-title-row">
+            <h1 class="client-header-title">{{ $tenant->name }}</h1>
+            @php
+                $displayStatus = $maintenanceMode ? 'inactive' : $tenant->status;
+                $displayLabel = $maintenanceMode ? 'Inactive (Maintenance)' : ucfirst($tenant->status);
+            @endphp
+            <span class="status-badge {{ $displayStatus }}">
+                <span></span>
+                {{ $displayLabel }}
+            </span>
+        </div>
+        <p class="client-header-subtitle">
+            <span>Slug:</span>
+            <code>{{ $tenant->slug }}</code>
+            <span>•</span>
+            <span>Created {{ $tenant->created_at?->format('M j, Y') ?? 'Recently' }}</span>
+        </p>
     </div>
-    <div style="display:flex;gap:10px">
-        <a href="{{ route('platform.clients.edit', $tenant) }}" class="primary-button">Edit</a>
+
+    <div class="client-header-actions">
+        <a href="{{ route('platform.clients.edit', $tenant) }}" class="primary-button">
+            Edit
+        </a>
         @if ($tenant->status === 'active')
             <form method="POST" action="{{ route('platform.clients.deactivate', $tenant) }}" style="display:inline" onsubmit="return confirm('Deactivate this client?')">
                 @csrf
@@ -17,7 +37,7 @@
             </form>
             <form method="POST" action="{{ route('platform.clients.suspend', $tenant) }}" style="display:inline" onsubmit="return confirm('Suspend this client?')">
                 @csrf
-                <button type="submit" class="secondary-button">Suspend</button>
+                <button type="submit" class="secondary-button" style="color:#b91c1c">Suspend</button>
             </form>
         @else
             <form method="POST" action="{{ route('platform.clients.activate', $tenant) }}" style="display:inline" onsubmit="return confirm('Activate this client?')">
@@ -25,75 +45,92 @@
                 <button type="submit" class="primary-button">Activate</button>
             </form>
         @endif
+
+        <form method="POST" action="{{ route('platform.clients.archive', $tenant) }}" style="display:inline" onsubmit="return confirm('Archive this client workspace?')">
+            @csrf
+            <button type="submit" class="secondary-button" style="color:#64748b">Archive</button>
+        </form>
+
+        <form method="POST" action="{{ route('platform.clients.destroy', $tenant) }}" style="display:inline" onsubmit="return confirm('Permanently delete this client and all data? This CANNOT be undone.')">
+            @csrf
+            @method('DELETE')
+            <button type="submit" class="secondary-button" style="color:#dc2626;border-color:#fca5a5">Delete Forever</button>
+        </form>
     </div>
 </div>
 
-<section class="panel branch-form-card">
-    <div class="form-section">
-        <h2>Business Information</h2>
-        <div class="form-grid">
-            <div class="field">
-                <label>Business Name</label>
-                <div style="font-size:13px;font-weight:650">{{ $tenant->name }}</div>
+<div class="details-cards-grid">
+    {{-- Card 1: Business Information --}}
+    <section class="details-card">
+        <div class="details-card-header">
+            <h2 class="details-card-title">Business Information</h2>
+        </div>
+        <div class="details-grid cols-3">
+            <div class="details-field">
+                <span class="details-label">Business Name</span>
+                <span class="details-value">{{ $tenant->name }}</span>
             </div>
-            <div class="field">
-                <label>Slug</label>
-                <div style="font-size:13px;font-weight:650">{{ $tenant->slug }}</div>
+            <div class="details-field">
+                <span class="details-label">Slug</span>
+                <span class="details-value">{{ $tenant->slug }}</span>
             </div>
-            <div class="field">
-                <label>Status</label>
-                <div>
-                    <span class="status-badge {{ $tenant->status }}">
-                        <span></span>
-                        {{ ucfirst($tenant->status) }}
-                    </span>
-                </div>
+            <div class="details-field">
+                <span class="details-label">Custom Domain</span>
+                <span class="details-value">{{ $tenant->domain ?: 'Not configured' }}</span>
             </div>
-            <div class="field">
-                <label>Timezone</label>
-                <div style="font-size:13px;font-weight:650">{{ $tenant->settings['timezone'] ?? 'UTC' }}</div>
+            <div class="details-field">
+                <span class="details-label">Timezone</span>
+                <span class="details-value">{{ $tenant->settings['timezone'] ?? 'UTC' }}</span>
             </div>
         </div>
-    </div>
+    </section>
 
-    @if ($branch)
-        <div class="form-section" style="margin-top:24px">
-            <h2>Primary Branch</h2>
-            <div class="form-grid">
-                <div class="field">
-                    <label>Name</label>
-                    <div style="font-size:13px;font-weight:650">{{ $branch->name }}</div>
+    {{-- Card 2: Primary Branch --}}
+    <section class="details-card">
+        <div class="details-card-header">
+            <h2 class="details-card-title">Primary Branch</h2>
+        </div>
+        @if ($branch)
+            <div class="details-grid cols-3">
+                <div class="details-field">
+                    <span class="details-label">Branch Name</span>
+                    <span class="details-value">{{ $branch->name }}</span>
                 </div>
-                <div class="field">
-                    <label>Phone</label>
-                    <div style="font-size:13px;font-weight:650">{{ $branch->phone ?: 'Not provided' }}</div>
+                <div class="details-field">
+                    <span class="details-label">Phone</span>
+                    <span class="details-value">{{ $branch->phone ?: 'Not provided' }}</span>
                 </div>
-                <div class="field full">
-                    <label>Address</label>
-                    <div style="font-size:13px;font-weight:650">{{ $branch->address ?: 'Not provided' }}</div>
+                <div class="details-field full">
+                    <span class="details-label">Address</span>
+                    <span class="details-value">{{ $branch->address ?: 'Not provided' }}</span>
                 </div>
             </div>
-        </div>
-    @endif
+        @else
+            <p class="details-empty-text">No primary branch registered.</p>
+        @endif
+    </section>
 
-    <div class="form-section" style="margin-top:24px">
-        <h2>Manager</h2>
+    {{-- Card 3: Manager --}}
+    <section class="details-card">
+        <div class="details-card-header">
+            <h2 class="details-card-title">Manager Account</h2>
+        </div>
         @if ($manager)
-            <div class="form-grid">
-                <div class="field">
-                    <label>Name</label>
-                    <div style="font-size:13px;font-weight:650">{{ $manager->name }}</div>
+            <div class="details-grid cols-3">
+                <div class="details-field">
+                    <span class="details-label">Name</span>
+                    <span class="details-value">{{ $manager->name }}</span>
                 </div>
-                <div class="field">
-                    <label>Email</label>
-                    <div style="font-size:13px;font-weight:650">{{ $manager->email }}</div>
+                <div class="details-field">
+                    <span class="details-label">Email</span>
+                    <span class="details-value">{{ $manager->email }}</span>
                 </div>
-                <div class="field">
-                    <label>Role</label>
-                    <div style="font-size:13px;font-weight:650">{{ ucfirst($manager->role) }}</div>
+                <div class="details-field">
+                    <span class="details-label">Role</span>
+                    <span class="details-value">{{ ucfirst($manager->role) }}</span>
                 </div>
-                <div class="field">
-                    <label>Status</label>
+                <div class="details-field">
+                    <span class="details-label">Manager Status</span>
                     <div>
                         <span class="status-badge {{ $manager->is_active ? 'active' : 'inactive' }}">
                             <span></span>
@@ -103,43 +140,53 @@
                 </div>
             </div>
         @else
-            <p style="color:var(--muted);font-size:12px">No manager assigned.</p>
+            <p class="details-empty-text">No manager assigned to this workspace.</p>
         @endif
-    </div>
+    </section>
 
-    <div class="form-section" style="margin-top:24px">
-        <h2>Branding</h2>
-        <div class="form-grid">
-            <div class="field">
-                <label>Brand Name</label>
-                <div style="font-size:13px;font-weight:650">{{ $websiteSettings->get('brand_name', $tenant->name) ?: 'Not provided' }}</div>
+    {{-- Card 4: Branding --}}
+    <section class="details-card">
+        <div class="details-card-header">
+            <h2 class="details-card-title">Branding</h2>
+        </div>
+        <div class="details-grid cols-3">
+            <div class="details-field">
+                <span class="details-label">Brand Name</span>
+                <span class="details-value">{{ $websiteSettings->get('brand_name', $tenant->name) ?: 'Not provided' }}</span>
             </div>
-            <div class="field">
-                <label>Primary Color</label>
-                <div style="font-size:13px;font-weight:650">{{ $websiteSettings->get('primary_color', '#5b4bff') }}</div>
+            <div class="details-field">
+                <span class="details-label">Primary Color</span>
+                @php($primaryColor = $websiteSettings->get('primary_color', '#5b4bff'))
+                <div class="color-swatch-badge">
+                    <span class="color-swatch-circle" style="background-color: {{ $primaryColor }};"></span>
+                    <span class="color-swatch-code">{{ $primaryColor }}</span>
+                </div>
             </div>
-            <div class="field">
-                <label>Secondary Color</label>
-                <div style="font-size:13px;font-weight:650">{{ $websiteSettings->get('secondary_color', '#4939e8') }}</div>
+            <div class="details-field">
+                <span class="details-label">Secondary Color</span>
+                @php($secondaryColor = $websiteSettings->get('secondary_color', '#4939e8'))
+                <div class="color-swatch-badge">
+                    <span class="color-swatch-circle" style="background-color: {{ $secondaryColor }};"></span>
+                    <span class="color-swatch-code">{{ $secondaryColor }}</span>
+                </div>
             </div>
         </div>
-    </div>
+    </section>
 
-    <div class="form-section" style="margin-top:24px">
-        <h2>Enabled Features</h2>
-        <div class="form-grid" style="grid-template-columns:repeat(auto-fill,minmax(180px,1fr))">
+    {{-- Card 5: Enabled Features --}}
+    <section class="details-card">
+        <div class="details-card-header">
+            <h2 class="details-card-title">Enabled Features</h2>
+        </div>
+        <div class="features-pill-grid">
             @foreach ($availableFeatures as $key => $label)
                 @php($enabled = $features->get($key)?->enabled ?? true)
-                <div style="display:flex;align-items:center;gap:8px;font-size:12px">
-                    @if ($enabled)
-                        <span style="color:#2caa68;font-weight:700">✓</span>
-                    @else
-                        <span style="color:#d64545;font-weight:700">✗</span>
-                    @endif
-                    {{ $label }}
+                <div class="feature-pill {{ $enabled ? 'enabled' : 'disabled' }}">
+                    <span class="feature-pill-icon">{{ $enabled ? '✓' : '—' }}</span>
+                    <span>{{ $label }}</span>
                 </div>
             @endforeach
         </div>
-    </div>
-</section>
+    </section>
+</div>
 @endsection

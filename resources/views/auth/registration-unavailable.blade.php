@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
     <title>Registration Unavailable — Trimly</title>
     @vite(['resources/css/app.css', 'resources/js/app.js'])
 </head>
@@ -43,7 +43,7 @@
                 {{ $message ?? 'Public registration for new business workspaces is currently closed by platform administrators. If you need an account, please reach out directly to your Trimly administrator or support team.' }}
             </div>
 
-            <a href="{{ route('login') }}" class="auth-button" style="text-decoration: none;">
+            <a href="{{ route('workspace.login') }}" class="auth-button" style="text-decoration: none;">
                 Return to Sign in
             </a>
 

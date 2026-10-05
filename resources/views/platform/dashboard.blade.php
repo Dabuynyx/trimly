@@ -5,31 +5,62 @@
 
 @section('content')
 <div class="stats-grid">
+    <div class="stat-card" data-card="platform-status" data-card-maintenance style="display:flex;flex-direction:column;justify-content:space-between;">
+        <div>
+            <div class="stat-top">
+                <span class="stat-label">Platform Status</span>
+                <span class="stat-icon {{ $overviewStatus['is_active'] ? 'orange' : 'green' }}" data-status-icon>{{ $overviewStatus['is_active'] ? '◷' : '▣' }}</span>
+            </div>
+            <div class="stat-value" data-status-text style="font-size:22px;letter-spacing:-0.5px;color:{{ $overviewStatus['is_active'] ? '#d97706' : '#16a34a' }}">
+                {{ $overviewStatus['status_label'] }}
+                <span class="sr-only">{{ $overviewStatus['is_active'] ? 'Maintenance Mode On' : 'Maintenance Mode Off' }}</span>
+            </div>
+            <div class="stat-foot" data-status-foot>{{ $overviewStatus['description'] }}</div>
+        </div>
+        <div class="stat-action" style="margin-top:14px;" data-maintenance-actions>
+            <form method="POST" action="{{ $maintenanceMode ? route('platform.maintenance.disable') : route('platform.maintenance.enable') }}" data-quick-maintenance-form style="margin:0;">
+                @csrf
+                <input type="hidden" name="schedule_mode" value="immediate">
+                <input type="hidden" name="reason" value="Emergency Maintenance">
+                <input type="hidden" name="redirect_to" value="overview">
+                @if ($maintenanceMode)
+                    <button type="submit" class="primary-button" style="width:100%;min-height:34px;padding:0 12px;font-size:12px;font-weight:600;background:#16a34a;border-color:#16a34a;box-shadow:0 2px 8px rgba(22,163,74,0.25);" data-maintenance-btn="disable" onclick="return confirm('CONFIRMATION: Are you sure you want to disable maintenance mode and restore access to all client workspaces?');">
+                        Disable Maintenance
+                    </button>
+                @else
+                    <button type="submit" class="primary-button" style="width:100%;min-height:34px;padding:0 12px;font-size:12px;font-weight:600;background:#dc2626;border-color:#dc2626;box-shadow:0 2px 8px rgba(220,38,38,0.25);" data-maintenance-btn="enable" onclick="return confirm('EMERGENCY CONFIRMATION: Activate maintenance mode immediately? All client workspace traffic will be blocked with HTTP 503.');">
+                        Enable Maintenance
+                    </button>
+                @endif
+            </form>
+        </div>
+    </div>
+
     <div class="stat-card">
         <div class="stat-top">
             <span class="stat-label">Total Clients</span>
-            <span class="stat-icon purple">♙</span>
+            <span class="stat-icon {{ $overviewStatus['workspaces_accessible'] ? 'green' : 'red' }}" data-total-clients-icon>{{ $overviewStatus['workspaces_accessible'] ? '♙' : '⊘' }}</span>
         </div>
-        <div class="stat-value">{{ $totalClients }}</div>
-        <div class="stat-foot">All time</div>
+        <div class="stat-value" data-kpi="total_clients">{{ $totalClients }}</div>
+        <div class="stat-foot" data-total-clients-foot style="{{ $overviewStatus['workspaces_accessible'] ? '' : 'color:#dc2626;font-weight:600;' }}">{{ $overviewStatus['total_clients_foot'] }}</div>
     </div>
 
     <div class="stat-card">
         <div class="stat-top">
             <span class="stat-label">Active Clients</span>
-            <span class="stat-icon green">▣</span>
+            <span class="stat-icon {{ $overviewStatus['workspaces_accessible'] ? 'green' : 'red' }}" data-active-clients-icon>{{ $overviewStatus['workspaces_accessible'] ? '▣' : '⊘' }}</span>
         </div>
-        <div class="stat-value">{{ $activeClients }}</div>
-        <div class="stat-foot">Operating normally</div>
+        <div class="stat-value" data-kpi="active_clients">{{ $overviewStatus['workspaces_accessible'] ? $activeClients : 0 }}</div>
+        <div class="stat-foot" data-active-clients-foot>{{ $overviewStatus['active_clients_foot'] }}</div>
     </div>
 
     <div class="stat-card">
         <div class="stat-top">
             <span class="stat-label">Inactive Clients</span>
-            <span class="stat-icon orange">◷</span>
+            <span class="stat-icon {{ $overviewStatus['workspaces_accessible'] ? 'orange' : 'red' }}" data-inactive-clients-icon>{{ $overviewStatus['workspaces_accessible'] ? '◷' : '⊘' }}</span>
         </div>
-        <div class="stat-value">{{ $inactiveClients }}</div>
-        <div class="stat-foot">Not active</div>
+        <div class="stat-value" data-kpi="inactive_clients">{{ $overviewStatus['workspaces_accessible'] ? $inactiveClients : $totalClients }}</div>
+        <div class="stat-foot" data-inactive-clients-foot style="{{ $overviewStatus['workspaces_accessible'] ? '' : 'color:#dc2626;font-weight:600;' }}">{{ $overviewStatus['inactive_clients_foot'] }}</div>
     </div>
 
     <div class="stat-card">
@@ -37,7 +68,7 @@
             <span class="stat-label">Total Branches</span>
             <span class="stat-icon blue">▤</span>
         </div>
-        <div class="stat-value">{{ $totalBranches }}</div>
+        <div class="stat-value" data-kpi="total_branches">{{ $totalBranches }}</div>
         <div class="stat-foot">Across all clients</div>
     </div>
 </div>
@@ -76,9 +107,14 @@
                                     </div>
                                 </td>
                                 <td>
-                                    <span class="status-badge {{ $client->status }}">
+                                    @php
+                                        $workspaceBlocked = ! $overviewStatus['workspaces_accessible'];
+                                        $displayStatus = $workspaceBlocked ? 'inactive' : $client->status;
+                                        $displayLabel = $workspaceBlocked ? 'Inactive (Maintenance)' : ucfirst($client->status);
+                                    @endphp
+                                    <span class="status-badge {{ $displayStatus }}" data-client-badge data-original-status="{{ $client->status }}">
                                         <span></span>
-                                        {{ ucfirst($client->status) }}
+                                        <span class="badge-label">{{ $displayLabel }}</span>
                                     </span>
                                 </td>
                                 <td>

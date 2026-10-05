@@ -26,6 +26,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 class PublicBookingController extends Controller
@@ -51,6 +52,11 @@ class PublicBookingController extends Controller
             ->where('is_active', true)
             ->firstOrFail();
 
+        $domainTenant = \App\Services\TenantDomainService::resolveTenantFromHost(request());
+        if ($domainTenant && (int) $domainTenant->id !== (int) $tenant->id) {
+            abort(404);
+        }
+
         if (! $tenant->hasFeature('online_booking')) {
             abort(404, 'Online booking is not enabled for this barbershop.');
         }
@@ -63,7 +69,7 @@ class PublicBookingController extends Controller
     /**
      * Step 1: Select Service
      */
-    public function index(Request $request, string $slug): View
+    public function index(Request $request, string $slug): View|RedirectResponse
     {
         $tenant = $this->resolveTenant($slug);
 
@@ -71,6 +77,49 @@ class PublicBookingController extends Controller
             ->where('tenant_id', $tenant->id)
             ->where('is_active', true)
             ->get();
+
+        // Handle pre-selected service_id from query (e.g. from storefront "Book Now" or portal "Rebook")
+        if ($request->filled('service_id')) {
+            $preselectedService = Service::query()
+                ->where('tenant_id', $tenant->id)
+                ->where('id', $request->query('service_id'))
+                ->where('status', 'active')
+                ->first();
+
+            if ($preselectedService) {
+                $request->session()->put('booking.service_id', $preselectedService->id);
+
+                if ($request->filled('branch_id')) {
+                    $branchExists = $branches->firstWhere('id', (int) $request->query('branch_id'));
+                    if ($branchExists) {
+                        $request->session()->put('booking.branch_id', $branchExists->id);
+                    }
+                } elseif ($preselectedService->branch_id) {
+                    $request->session()->put('booking.branch_id', $preselectedService->branch_id);
+                } elseif ($branches->count() === 1) {
+                    $request->session()->put('booking.branch_id', $branches->first()->id);
+                }
+
+                if ($request->filled('staff_id')) {
+                    $staffUser = User::query()
+                        ->where('tenant_id', $tenant->id)
+                        ->where('id', $request->query('staff_id'))
+                        ->where('is_active', true)
+                        ->first();
+                    if ($staffUser) {
+                        $request->session()->put('booking.staff_id', $staffUser->id);
+                    }
+                }
+
+                if ($request->boolean('direct')) {
+                    if ($request->session()->has('booking.branch_id') && $request->session()->has('booking.staff_id')) {
+                        return redirect()->route('booking.datetime', $slug);
+                    }
+
+                    return redirect()->route('booking.select-staff', $slug);
+                }
+            }
+        }
 
         $selectedBranchId = $request->get('branch_id', $request->session()->get('booking.branch_id'));
 
@@ -227,12 +276,24 @@ class PublicBookingController extends Controller
             ->where('is_active', true)
             ->firstOrFail();
 
-        $dates = $this->availabilityService->getAvailableDates(14, $tenant);
-        $selectedDate = $request->get('date', $dates[0]['value'] ?? Carbon::today()->toDateString());
+        $timezone = $request->query('tz')
+            ?: $request->query('timezone')
+            ?: $request->cookie('client_timezone')
+            ?: $tenant->getSetting('timezone', config('app.timezone', 'UTC'));
+
+        if (! in_array($timezone, \DateTimeZone::listIdentifiers(), true)) {
+            $timezone = $tenant->getSetting('timezone', config('app.timezone', 'UTC'));
+        }
+        if (! in_array($timezone, \DateTimeZone::listIdentifiers(), true)) {
+            $timezone = 'UTC';
+        }
+
+        $dates = $this->availabilityService->getAvailableDates(14, $tenant, $timezone);
+        $selectedDate = $request->get('date', $dates[0]['value'] ?? Carbon::today($timezone)->toDateString());
 
         // Validate selected date is within allowed range and not in past
-        if (Carbon::parse($selectedDate)->isBefore(Carbon::today())) {
-            $selectedDate = $dates[0]['value'] ?? Carbon::today()->toDateString();
+        if (Carbon::parse($selectedDate, $timezone)->startOfDay()->isBefore(Carbon::today($timezone))) {
+            $selectedDate = $dates[0]['value'] ?? Carbon::today($timezone)->toDateString();
         }
 
         $availableSlots = $this->availabilityService->getAvailableSlots(
@@ -240,12 +301,13 @@ class PublicBookingController extends Controller
             $branch,
             $service,
             $staffId,
-            $selectedDate
+            $selectedDate,
+            $timezone
         );
 
         $selectedStaff = $staffId ? User::find($staffId) : null;
 
-        return view('booking.datetime', compact('tenant', 'service', 'branch', 'selectedStaff', 'selectedDate', 'dates', 'availableSlots'));
+        return view('booking.datetime', compact('tenant', 'service', 'branch', 'selectedStaff', 'selectedDate', 'dates', 'availableSlots', 'timezone'));
     }
 
     /**
@@ -255,15 +317,33 @@ class PublicBookingController extends Controller
     {
         $tenant = $this->resolveTenant($slug);
 
+        $timezone = $request->input('timezone')
+            ?: $request->query('tz')
+            ?: $request->query('timezone')
+            ?: $request->cookie('client_timezone')
+            ?: $tenant->getSetting('timezone', config('app.timezone', 'UTC'));
+
+        if (! in_array($timezone, \DateTimeZone::listIdentifiers(), true)) {
+            $timezone = $tenant->getSetting('timezone', config('app.timezone', 'UTC'));
+        }
+        if (! in_array($timezone, \DateTimeZone::listIdentifiers(), true)) {
+            $timezone = 'UTC';
+        }
+
         $validated = $request->validate([
-            'date' => ['required', 'date', 'after_or_equal:today'],
+            'date' => ['required', 'date'],
             'start_time' => ['required', 'date_format:H:i'],
             'end_time' => ['required', 'date_format:H:i', 'after:start_time'],
         ]);
 
+        // Prevent booking a date in the past
+        if (Carbon::parse($validated['date'], $timezone)->startOfDay()->isBefore(Carbon::today($timezone))) {
+            return back()->withErrors(['date' => 'The selected date cannot be in the past.']);
+        }
+
         // Prevent booking a time in the past for today
-        if ($validated['date'] === Carbon::today()->toDateString()) {
-            if ($validated['start_time'] <= Carbon::now()->format('H:i')) {
+        if ($validated['date'] === Carbon::today($timezone)->toDateString()) {
+            if ($validated['start_time'] <= Carbon::now($timezone)->format('H:i')) {
                 return back()->withErrors(['start_time' => 'The selected time has already passed. Please select an upcoming time slot.']);
             }
         }
@@ -271,6 +351,7 @@ class PublicBookingController extends Controller
         $request->session()->put('booking.date', $validated['date']);
         $request->session()->put('booking.start_time', $validated['start_time']);
         $request->session()->put('booking.end_time', $validated['end_time']);
+        $request->session()->put('booking.timezone', $timezone);
 
         return redirect()->route('booking.details', $slug);
     }
@@ -326,11 +407,21 @@ class PublicBookingController extends Controller
 
         $validated = $request->validate([
             'customer_name' => ['required', 'string', 'max:255'],
-            'customer_email' => ['nullable', 'email', 'max:255'],
-            'customer_phone' => ['required', 'string', 'max:50'],
+            'customer_email' => [
+                'nullable',
+                Rule::requiredIf($request->boolean('create_account')),
+                'email',
+                'max:255',
+            ],
+            'customer_phone' => ['nullable', 'string', 'max:50'],
             'notes' => ['nullable', 'string', 'max:2000'],
             'create_account' => ['nullable', 'boolean'],
-            'password' => ['nullable', 'required_if:create_account,1', 'string', 'min:8'],
+            'password' => [
+                Rule::excludeIf(! $request->boolean('create_account')),
+                'required',
+                'string',
+                'min:8',
+            ],
         ]);
 
         $serviceId = $request->session()->get('booking.service_id');
@@ -356,8 +447,14 @@ class PublicBookingController extends Controller
             ->where('is_active', true)
             ->firstOrFail();
 
-        $targetDate = Carbon::parse($date)->startOfDay();
-        $today = Carbon::today();
+        $bookingTz = $request->session()->get('booking.timezone')
+            ?: $tenant->getSetting('timezone', 'Asia/Amman');
+        if (! in_array($bookingTz, \DateTimeZone::listIdentifiers(), true)) {
+            $bookingTz = 'Asia/Amman';
+        }
+
+        $targetDate = Carbon::parse($date, $bookingTz)->startOfDay();
+        $today = Carbon::today($bookingTz);
 
         // 1. Enforce same-day policy
         $allowSameDay = (bool) $tenant->getSetting('booking_allow_same_day', true);
@@ -376,9 +473,9 @@ class PublicBookingController extends Controller
         // 3. Prevent booking past time or violating lead time
         $leadTimeMinutes = (int) $tenant->getSetting('booking_lead_time_minutes', 30);
         if ($date === $today->toDateString()) {
-            $slotDateTime = Carbon::createFromFormat('H:i', $startTime);
-            $cutoffTime = Carbon::now()->addMinutes($leadTimeMinutes);
-            if ($slotDateTime <= $cutoffTime) {
+            $slotDateTime = Carbon::createFromFormat('Y-m-d H:i', "{$date} {$startTime}", $bookingTz);
+            $cutoffTime = Carbon::now($bookingTz)->addMinutes($leadTimeMinutes);
+            if ($slotDateTime <= $cutoffTime || $slotDateTime <= Carbon::now($bookingTz)) {
                 return redirect()->route('booking.datetime', $slug)
                     ->withErrors(['start_time' => "Appointments must be booked at least {$leadTimeMinutes} minutes in advance."]);
             }
@@ -386,17 +483,24 @@ class PublicBookingController extends Controller
 
         // 4. Enforce max upcoming bookings limit per customer
         $maxUpcoming = (int) $tenant->getSetting('booking_max_upcoming_per_customer', 5);
-        $customerPhone = $validated['customer_phone'];
-        $customerEmail = $validated['customer_email'] ?? null;
-        $existingCustomer = Customer::query()
-            ->where('tenant_id', $tenant->id)
-            ->where(function ($q) use ($customerPhone, $customerEmail) {
-                $q->where('phone', $customerPhone);
-                if ($customerEmail) {
-                    $q->orWhere('email', $customerEmail);
-                }
-            })
-            ->first();
+        $customerPhone = ! empty($validated['customer_phone']) ? trim($validated['customer_phone']) : null;
+        $customerEmail = ! empty($validated['customer_email']) ? trim($validated['customer_email']) : null;
+        $existingCustomer = null;
+
+        if ($customerPhone || $customerEmail) {
+            $existingCustomer = Customer::query()
+                ->where('tenant_id', $tenant->id)
+                ->where(function ($q) use ($customerPhone, $customerEmail) {
+                    if ($customerPhone && $customerEmail) {
+                        $q->where('phone', $customerPhone)->orWhere('email', $customerEmail);
+                    } elseif ($customerPhone) {
+                        $q->where('phone', $customerPhone);
+                    } elseif ($customerEmail) {
+                        $q->where('email', $customerEmail);
+                    }
+                })
+                ->first();
+        }
 
         if ($existingCustomer) {
             $upcomingCount = Appointment::query()
@@ -407,8 +511,9 @@ class PublicBookingController extends Controller
                 ->count();
 
             if ($upcomingCount >= $maxUpcoming) {
+                $errorField = $customerPhone ? 'customer_phone' : ($customerEmail ? 'customer_email' : 'customer_name');
                 return redirect()->route('booking.details', $slug)
-                    ->withErrors(['customer_phone' => "You have reached the limit of {$maxUpcoming} active upcoming appointments. Please manage your existing appointments."]);
+                    ->withErrors([$errorField => "You have reached the limit of {$maxUpcoming} active upcoming appointments. Please manage your existing appointments."]);
             }
         }
 
@@ -573,22 +678,38 @@ class PublicBookingController extends Controller
                         }
                     }
 
-                    $customer = Customer::query()
-                        ->where('tenant_id', $tenant->id)
-                        ->where(function ($q) use ($validated) {
-                            $q->where('phone', $validated['customer_phone']);
-                            if (! empty($validated['customer_email'])) {
-                                $q->orWhere('email', $validated['customer_email']);
-                            }
-                        })
-                        ->first();
+                    $customerPhone = ! empty($validated['customer_phone']) ? trim($validated['customer_phone']) : null;
+                    $customerEmail = ! empty($validated['customer_email']) ? trim($validated['customer_email']) : null;
+
+                    $customer = null;
+                    if ($customerUserId) {
+                        $customer = Customer::query()
+                            ->where('tenant_id', $tenant->id)
+                            ->where('user_id', $customerUserId)
+                            ->first();
+                    }
+
+                    if (! $customer && ($customerPhone || $customerEmail)) {
+                        $customer = Customer::query()
+                            ->where('tenant_id', $tenant->id)
+                            ->where(function ($q) use ($customerPhone, $customerEmail) {
+                                if ($customerPhone && $customerEmail) {
+                                    $q->where('phone', $customerPhone)->orWhere('email', $customerEmail);
+                                } elseif ($customerPhone) {
+                                    $q->where('phone', $customerPhone);
+                                } elseif ($customerEmail) {
+                                    $q->where('email', $customerEmail);
+                                }
+                            })
+                            ->first();
+                    }
 
                     if ($customer) {
                         $customer->update([
                             'branch_id' => $branch->id,
                             'name' => $validated['customer_name'],
-                            'email' => $validated['customer_email'] ?? $customer->email,
-                            'phone' => $validated['customer_phone'],
+                            'email' => $customerEmail ?? $customer->email,
+                            'phone' => $customerPhone ?? $customer->phone,
                             'user_id' => $customerUserId ?? $customer->user_id,
                             'status' => 'active',
                         ]);
@@ -598,8 +719,8 @@ class PublicBookingController extends Controller
                             'branch_id' => $branch->id,
                             'user_id' => $customerUserId,
                             'name' => $validated['customer_name'],
-                            'email' => $validated['customer_email'] ?? null,
-                            'phone' => $validated['customer_phone'],
+                            'email' => $customerEmail,
+                            'phone' => $customerPhone,
                             'status' => 'active',
                         ]);
                     }
@@ -648,7 +769,7 @@ class PublicBookingController extends Controller
                     'New Booking Received',
                     "New booking {$appointment->booking_reference} for {$service->name} on " . Carbon::parse($appointment->date)->format('M j, Y') . " at {$appointment->start_time}.",
                     'appointment',
-                    route('appointments.index')
+                    \App\Services\TenantDomainService::workspaceUrl('/workspace/appointments', $request)
                 );
             }
         } catch (\Throwable $e) {
@@ -735,23 +856,28 @@ class PublicBookingController extends Controller
 
         $validated = $request->validate([
             'booking_reference' => ['required', 'string', 'max:50'],
-            'phone' => ['required', 'string', 'max:50'],
+            'phone' => ['nullable', 'string', 'max:50'],
         ]);
 
         $reference = trim($validated['booking_reference']);
-        $phone = trim($validated['phone']);
+        $phone = ! empty($validated['phone']) ? trim($validated['phone']) : null;
 
-        $appointment = Appointment::query()
+        $query = Appointment::query()
             ->where('tenant_id', $tenant->id)
-            ->where('booking_reference', $reference)
-            ->whereHas('customer', function ($q) use ($phone) {
-                $q->where('phone', $phone);
-            })
-            ->first();
+            ->where('booking_reference', $reference);
+
+        if ($phone !== null && $phone !== '') {
+            $query->whereHas('customer', function ($q) use ($phone) {
+                $q->where('phone', $phone)
+                  ->orWhere('email', $phone);
+            });
+        }
+
+        $appointment = $query->first();
 
         if (! $appointment) {
             return back()
-                ->withErrors(['booking_reference' => 'No appointment found matching that booking reference and phone number.'])
+                ->withErrors(['booking_reference' => 'No appointment found matching that booking reference.'])
                 ->withInput();
         }
 
@@ -822,7 +948,7 @@ class PublicBookingController extends Controller
                 'Appointment Cancelled by Customer',
                 "Appointment {$appointment->booking_reference} has been cancelled by the customer.",
                 'appointment',
-                route('appointments.index')
+                \App\Services\TenantDomainService::workspaceUrl('/workspace/appointments', $request)
             );
         } catch (\Throwable $e) {
             // Safe notification ignore
@@ -901,7 +1027,12 @@ class PublicBookingController extends Controller
         $duration = (int) $appointment->service->duration_minutes;
         $newEnd = Carbon::createFromFormat('H:i', $newStart)->addMinutes($duration)->format('H:i');
 
-        if ($newDate === Carbon::today()->toDateString() && $newStart <= Carbon::now()->format('H:i')) {
+        $tenantTz = $tenant->getSetting('timezone', 'Asia/Amman');
+        if (! in_array($tenantTz, \DateTimeZone::listIdentifiers(), true)) {
+            $tenantTz = 'Asia/Amman';
+        }
+
+        if ($newDate === Carbon::today($tenantTz)->toDateString() && $newStart <= Carbon::now($tenantTz)->format('H:i')) {
             return back()->with('error', 'Selected time has already passed. Please choose a future time slot.');
         }
 
@@ -1157,7 +1288,7 @@ class PublicBookingController extends Controller
                 'New Customer on Waitlist',
                 "Customer {$customer->name} joined waitlist for {$service->name} on {$validated['preferred_date']}.",
                 'appointment',
-                route('appointments.index')
+                \App\Services\TenantDomainService::workspaceUrl('/workspace/appointments', $request)
             );
         } catch (\Throwable $e) {
             // Notifications failure does not block user

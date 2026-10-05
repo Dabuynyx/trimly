@@ -54,7 +54,7 @@
                         <label for="phone">Phone</label>
                         <input
                             id="phone"
-                            type="text"
+                            type="tel"
                             name="phone"
                             value="{{ old('phone', $customer->phone) }}"
                         >

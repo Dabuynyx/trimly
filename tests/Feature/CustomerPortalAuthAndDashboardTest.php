@@ -106,6 +106,31 @@ class CustomerPortalAuthAndDashboardTest extends TestCase
         TenantFeature::updateOrCreate(['tenant_id' => $this->tenantB->id, 'feature' => 'website'], ['enabled' => true]);
     }
 
+    public function test_registration_form_has_required_input_types(): void
+    {
+        $response = $this->get('/portal/royal-cuts/register');
+        $response->assertOk();
+
+        // Check required fields and input types
+        $content = $response->getContent();
+        $this->assertStringContainsString('id="name"', $content);
+        $this->assertStringContainsString('type="text"', $content);
+        $this->assertStringContainsString('id="email"', $content);
+        $this->assertStringContainsString('type="email"', $content);
+        $this->assertStringContainsString('id="phone"', $content);
+        $this->assertStringContainsString('type="tel"', $content);
+        $this->assertStringContainsString('id="password"', $content);
+        $this->assertStringContainsString('type="password"', $content);
+        $this->assertStringContainsString('id="password_confirmation"', $content);
+
+        // Ensure required attributes
+        $this->assertMatchesRegularExpression('/<input[^>]*id="name"[^>]*required/', $content);
+        $this->assertMatchesRegularExpression('/<input[^>]*id="email"[^>]*type="email"[^>]*required/', $content);
+        $this->assertMatchesRegularExpression('/<input[^>]*id="phone"[^>]*type="tel"[^>]*required/', $content);
+        $this->assertMatchesRegularExpression('/<input[^>]*id="password"[^>]*type="password"[^>]*required/', $content);
+        $this->assertMatchesRegularExpression('/<input[^>]*id="password_confirmation"[^>]*type="password"[^>]*required/', $content);
+    }
+
     public function test_customer_can_register_on_tenant_portal(): void
     {
         $response = $this->post('/portal/royal-cuts/register', [
@@ -188,14 +213,16 @@ class CustomerPortalAuthAndDashboardTest extends TestCase
         $resRoot->assertForbidden();
     }
 
-    public function test_customer_logging_in_at_generic_login_redirects_to_customer_dashboard(): void
+    public function test_customer_logging_in_at_generic_login_prompts_for_customer_portal(): void
     {
-        $response = $this->post('/login', [
+        $response = $this->from('/workspace/login')->post('/workspace/login', [
             'email' => 'charlie@client.com',
             'password' => 'Password123!',
         ]);
 
-        $response->assertRedirect(route('customer.dashboard', 'royal-cuts'));
+        $response->assertRedirect(route('customer.login', $this->tenantA->slug));
+        $response->assertSessionHas('error', "Customer accounts must sign in through their shop's Customer Portal.");
+        $this->assertGuest();
     }
 
     public function test_customer_dashboard_displays_upcoming_and_past_appointments(): void

@@ -39,8 +39,8 @@ class BranchTest extends TestCase
 
     public function test_guest_cannot_access_branches(): void
     {
-        $this->get('/branches')->assertRedirect('/login');
-        $this->get('/branches/create')->assertRedirect('/login');
+        $this->get('/branches')->assertRedirect('/workspace/login');
+        $this->get('/branches/create')->assertRedirect('/workspace/login');
     }
 
     public function test_manager_can_create_a_branch(): void

@@ -15,14 +15,41 @@ class BranchController extends Controller
 {
     use Auditable;
 
-    public function index(): View
+    public function index(Request $request): View
     {
-        $branches = Branch::query()
-            ->where('tenant_id', auth()->user()->tenant_id)
-            ->latest()
-            ->paginate(10);
+        $tenantId = auth()->user()->tenant_id;
+        $tab = $request->query('tab', 'active');
+        $isArchived = $tab === 'archived';
 
-        return view('branches.index', compact('branches'));
+        $activeCount = Branch::query()
+            ->where('tenant_id', $tenantId)
+            ->count();
+
+        $archivedCount = Branch::onlyTrashed()
+            ->where('tenant_id', $tenantId)
+            ->count();
+
+        $query = Branch::query()
+            ->where('tenant_id', $tenantId);
+
+        if ($isArchived) {
+            $query->onlyTrashed();
+        }
+
+        if ($request->filled('search')) {
+            $search = trim($request->search);
+            $query->where(function ($q) use ($search) {
+                $q->where('name', 'like', '%' . $search . '%')
+                  ->orWhere('address', 'like', '%' . $search . '%')
+                  ->orWhere('phone', 'like', '%' . $search . '%');
+            });
+        }
+
+        $branches = $query->latest($isArchived ? 'deleted_at' : 'created_at')
+            ->paginate(10)
+            ->withQueryString();
+
+        return view('branches.index', compact('branches', 'activeCount', 'archivedCount', 'isArchived', 'tab'));
     }
 
     public function create(): View
@@ -82,13 +109,19 @@ class BranchController extends Controller
 
         $validated = $request->validated();
 
+        $old = $branch->only(['name', 'address', 'phone']);
+
         $branch->update([
             'name' => $validated['name'],
             'address' => $validated['address'] ?? null,
             'phone' => $validated['phone'] ?? null,
         ]);
 
-        $this->logAudit('branch_updated', $branch, ['name' => $branch->name]);
+        $this->logAudit('branch_updated', $branch, [
+            'name' => $branch->name,
+            'before' => $old,
+            'after' => $branch->only(['name', 'address', 'phone']),
+        ]);
 
         return redirect()
             ->route('branches.index')
@@ -106,6 +139,44 @@ class BranchController extends Controller
         return redirect()
             ->route('branches.index')
             ->with('success', 'Branch deleted successfully.');
+    }
+
+    public function restore(Request $request, Branch $branch): RedirectResponse
+    {
+        $this->authorize('restoreBranch', $branch);
+
+        $branch->restore();
+        $branch->update(['is_active' => true]);
+
+        $this->logAudit('branch_restored', $branch, ['name' => $branch->name]);
+
+        $returnTo = $request->query('return_to');
+        if ($returnTo && str_starts_with($returnTo, '/')) {
+            return redirect($returnTo)->with('success', 'Branch restored successfully.');
+        }
+
+        return redirect()
+            ->route('branches.index', ['tab' => 'archived'])
+            ->with('success', 'Branch restored successfully.');
+    }
+
+    public function forceDestroy(Request $request, Branch $branch): RedirectResponse
+    {
+        $this->authorize('forceDeleteBranch', $branch);
+
+        $this->logAudit('branch_force_deleted', $branch, ['name' => $branch->name]);
+
+        $branch->forceDelete();
+
+        $tab = $request->query('tab');
+        $returnTo = $request->query('return_to');
+        if ($returnTo && str_starts_with($returnTo, '/')) {
+            return redirect($returnTo)->with('success', 'Branch deleted permanently.');
+        }
+
+        return redirect()
+            ->route('branches.index', $tab ? ['tab' => $tab] : [])
+            ->with('success', 'Branch deleted permanently.');
     }
 
     public function toggle(Branch $branch): RedirectResponse

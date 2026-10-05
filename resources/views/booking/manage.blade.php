@@ -28,7 +28,7 @@
     </div>
 
     <div style="background:#f8fafc;border:1px solid var(--border);border-radius:12px;padding:24px;margin-bottom:24px">
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;font-size:14px">
+        <div class="form-grid-2col" style="font-size:14px">
             <div>
                 <span style="color:var(--muted);font-size:12px;display:block">Service</span>
                 <strong>{{ $appointment->service->name }}</strong>
@@ -57,7 +57,7 @@
                 <strong>{{ $appointment->staff ? $appointment->staff->name : 'Staff Member' }}</strong>
             </div>
             <div>
-                <span style="color:var(--muted);font-size:12px;display:block">Client</span>
+                <span style="color:var(--muted);font-size:12px;display:block">Customer</span>
                 <strong>{{ $appointment->customer->name }}</strong>
                 <div style="font-size:12px;color:var(--muted)">{{ $appointment->customer->phone }}</div>
             </div>

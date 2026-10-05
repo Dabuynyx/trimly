@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
     <title>Sign in — Trimly</title>
     @vite(['resources/css/app.css', 'resources/js/app.js'])
 </head>
@@ -38,11 +38,25 @@
                 <p>Sign in to your Trimly workspace.</p>
             </div>
 
+            @if (session('customer_portal_redirect'))
+                <div class="auth-customer-prompt" style="margin-bottom: 22px; padding: 18px; background: #eff6ff; border: 1.5px solid #93c5fd; border-radius: 12px; text-align: center; box-shadow: 0 4px 14px rgba(59, 130, 246, 0.12);">
+                    <div style="font-size: 14px; font-weight: 750; color: #1e40af; margin-bottom: 6px;">
+                        ⚠️ Wrong domain?
+                    </div>
+                    <p style="font-size: 13.5px; color: #1e3a8a; margin: 0 0 14px; line-height: 1.45;">
+                        Are you a customer for <strong>{{ session('customer_portal_redirect')['tenant_name'] }}</strong>? This page is for workplace staff &amp; managers only.
+                    </p>
+                    <a href="{{ session('customer_portal_redirect')['url'] }}" style="display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; padding: 11px 16px; background: #2563eb; color: #ffffff; text-decoration: none; border-radius: 8px; font-size: 13.5px; font-weight: 750; transition: background 0.15s ease; box-shadow: 0 2px 8px rgba(37, 99, 235, 0.3);">
+                        Sign in to {{ session('customer_portal_redirect')['tenant_name'] }} Customer Portal &rarr;
+                    </a>
+                </div>
+            @endif
+
             @if ($errors->any())
                 <div class="error">{{ $errors->first() }}</div>
             @endif
 
-            <form method="POST" action="{{ route('login') }}">
+            <form method="POST" action="{{ route('workspace.login.submit') }}">
                 @csrf
 
                 <div class="field">
@@ -78,7 +92,7 @@
 
             @if ($allowRegistration ?? \App\Services\RegistrationService::isRegistrationAllowed())
                 <div class="auth-register-prompt">
-                    <a href="{{ route('register') }}" class="auth-register-link">
+                    <a href="{{ route('workspace.register') }}" class="auth-register-link">
                         New to Trimly? <strong>Create your workspace</strong>
                     </a>
                 </div>

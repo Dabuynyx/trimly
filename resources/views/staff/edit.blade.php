@@ -20,13 +20,21 @@
         </div>
     @endif
 
-    <form method="POST" action="{{ route('staff.update', $staff) }}">
+    <form method="POST" action="{{ route('staff.update', $staff) }}" enctype="multipart/form-data">
         @csrf
         @method('PUT')
         <section class="panel branch-form-card">
             <div class="form-section">
                 <h2>Team member details</h2>
-                <p>Update information and access for this user.</p>
+                <p>Update information, photo avatar, and access for this user.</p>
+
+                <!-- Profile Picture / Avatar Upload Component -->
+                <div style="margin-bottom: 24px;">
+                    <x-avatar-uploader name="avatar"
+                                       :currentAvatarUrl="$staff->avatar_url"
+                                       :currentInitials="$staff->initials"
+                                       :allowRemove="true" />
+                </div>
 
                 <div class="form-grid">
                     <div class="field full">

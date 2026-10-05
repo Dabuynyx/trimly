@@ -447,4 +447,209 @@ class CustomerBookingFlowTest extends TestCase
         $portalResponse = $this->get('http://crownbarbers.com/portal');
         $portalResponse->assertRedirect(route('customer.login', 'crown-barbers'));
     }
+
+    public function test_booking_succeeds_without_phone_number(): void
+    {
+        $tomorrow = Carbon::today()->addDay()->toDateString();
+
+        $this->withSession([
+            'booking.service_id' => $this->service->id,
+            'booking.branch_id' => $this->branch->id,
+            'booking.staff_id' => $this->staff->id,
+            'booking.date' => $tomorrow,
+            'booking.start_time' => '13:00',
+            'booking.end_time' => '13:30',
+        ]);
+
+        $response = $this->post('/booking/crown-barbers/details', [
+            'customer_name' => 'No Phone Customer',
+            'customer_email' => 'nophone@example.com',
+        ]);
+
+        $response->assertSessionHasNoErrors();
+        $customer = Customer::where('name', 'No Phone Customer')->first();
+        $this->assertNotNull($customer);
+        $this->assertNull($customer->phone);
+        $this->assertSame('nophone@example.com', $customer->email);
+
+        $appointment = Appointment::where('customer_id', $customer->id)->first();
+        $this->assertNotNull($appointment);
+        $response->assertRedirect(route('booking.confirmation', [
+            'tenant' => 'crown-barbers',
+            'appointment' => $appointment->booking_reference,
+            'token' => $appointment->token,
+        ]));
+    }
+
+    public function test_booking_ignores_password_field_when_create_account_is_unchecked(): void
+    {
+        $tomorrow = Carbon::today()->addDay()->toDateString();
+
+        $this->withSession([
+            'booking.service_id' => $this->service->id,
+            'booking.branch_id' => $this->branch->id,
+            'booking.staff_id' => $this->staff->id,
+            'booking.date' => $tomorrow,
+            'booking.start_time' => '14:00',
+            'booking.end_time' => '14:30',
+        ]);
+
+        // Browser autofilled short password like "abc" without checking the box
+        $response = $this->post('/booking/crown-barbers/details', [
+            'customer_name' => 'Autofill Customer',
+            'customer_email' => 'autofill@example.com',
+            'password' => 'abc', // < 8 characters
+        ]);
+
+        $response->assertSessionHasNoErrors();
+        $this->assertFalse(auth()->check());
+        $customer = Customer::where('name', 'Autofill Customer')->first();
+        $this->assertNotNull($customer);
+        $this->assertNull($customer->user_id);
+    }
+
+    public function test_booking_requires_email_and_valid_password_when_create_account_is_checked(): void
+    {
+        $tomorrow = Carbon::today()->addDay()->toDateString();
+
+        $this->withSession([
+            'booking.service_id' => $this->service->id,
+            'booking.branch_id' => $this->branch->id,
+            'booking.staff_id' => $this->staff->id,
+            'booking.date' => $tomorrow,
+            'booking.start_time' => '14:00',
+            'booking.end_time' => '14:30',
+        ]);
+
+        $response = $this->post('/booking/crown-barbers/details', [
+            'customer_name' => 'Account Creator',
+            'create_account' => 1,
+            'password' => 'short',
+        ]);
+
+        $response->assertSessionHasErrors(['customer_email', 'password']);
+    }
+
+    public function test_booking_index_handles_direct_service_booking_shortcut(): void
+    {
+        $response = $this->get('/booking/crown-barbers?service_id=' . $this->service->id . '&direct=1');
+
+        $response->assertRedirect(route('booking.select-staff', $this->tenant->slug));
+        $this->assertEquals($this->service->id, session('booking.service_id'));
+    }
+
+    public function test_booking_index_renders_service_search_bar_and_category_chips(): void
+    {
+        // Add another service to trigger search and category filters (> 2 services)
+        Service::create([
+            'tenant_id' => $this->tenant->id,
+            'branch_id' => $this->branch->id,
+            'name' => 'Beard Sculpt & Shave',
+            'duration_minutes' => 30,
+            'price_cents' => 3000,
+            'status' => 'active',
+        ]);
+        Service::create([
+            'tenant_id' => $this->tenant->id,
+            'branch_id' => $this->branch->id,
+            'name' => 'Deluxe Hair & Beard Combo',
+            'duration_minutes' => 60,
+            'price_cents' => 6500,
+            'status' => 'active',
+        ]);
+
+        $response = $this->get('/booking/crown-barbers');
+
+        $response->assertOk();
+        $response->assertSee('service-search-input');
+        $response->assertSee('category-chips');
+        $response->assertSee('Haircuts &amp; Styling', false);
+        $response->assertSee('Beard &amp; Shave', false);
+    }
+
+    public function test_datetime_step_renders_visual_date_strip_and_grouped_time_slots(): void
+    {
+        $tomorrow = Carbon::today()->addDay()->toDateString();
+        $dayOfWeek = strtolower(Carbon::today()->addDay()->format('l'));
+
+        BusinessHour::updateOrCreate(
+            [
+                'tenant_id' => $this->tenant->id,
+                'branch_id' => $this->branch->id,
+                'day_of_week' => $dayOfWeek,
+            ],
+            [
+                'is_closed' => false,
+                'open_time' => '09:00:00',
+                'close_time' => '19:00:00',
+            ]
+        );
+
+        StaffAvailability::updateOrCreate(
+            [
+                'tenant_id' => $this->tenant->id,
+                'user_id' => $this->staff->id,
+                'branch_id' => $this->branch->id,
+                'day_of_week' => $dayOfWeek,
+            ],
+            [
+                'is_working' => true,
+                'start_time' => '09:00:00',
+                'end_time' => '19:00:00',
+            ]
+        );
+
+        $this->withSession([
+            'booking.service_id' => $this->service->id,
+            'booking.branch_id' => $this->branch->id,
+            'booking.staff_id' => $this->staff->id,
+        ]);
+
+        $response = $this->get('/booking/crown-barbers/datetime?date=' . $tomorrow);
+
+        $response->assertOk();
+        $response->assertSee('date-strip-wrapper');
+        $response->assertSee('date-pill');
+        $response->assertSee('time-period-tabs');
+        $response->assertSee('period-group');
+    }
+
+    public function test_details_step_prefills_notes_with_authenticated_customer_style_notes(): void
+    {
+        $tomorrow = Carbon::today()->addDay()->toDateString();
+
+        $customerUser = User::create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'Loyal Customer',
+            'email' => 'loyal@example.com',
+            'password' => bcrypt('Password123!'),
+            'role' => 'customer',
+            'is_active' => true,
+        ]);
+
+        Customer::create([
+            'tenant_id' => $this->tenant->id,
+            'user_id' => $customerUser->id,
+            'name' => 'Loyal Customer',
+            'email' => 'loyal@example.com',
+            'phone' => '+1 555-9988',
+            'notes' => '#1 on sides, scissor work on top with matte clay.',
+        ]);
+
+        $this->actingAs($customerUser);
+
+        $this->withSession([
+            'booking.service_id' => $this->service->id,
+            'booking.branch_id' => $this->branch->id,
+            'booking.staff_id' => $this->staff->id,
+            'booking.date' => $tomorrow,
+            'booking.start_time' => '10:00',
+            'booking.end_time' => '10:30',
+        ]);
+
+        $response = $this->get('/booking/crown-barbers/details');
+
+        $response->assertOk();
+        $response->assertSee('#1 on sides, scissor work on top with matte clay.');
+    }
 }

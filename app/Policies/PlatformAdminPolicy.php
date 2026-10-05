@@ -30,4 +30,14 @@ class PlatformAdminPolicy
     {
         return $user->role === 'root';
     }
+
+    public function viewSecurityCenter(User $user): bool
+    {
+        return $user->role === 'root' && $user->tenant_id === null;
+    }
+
+    public function viewSystemHealth(User $user): bool
+    {
+        return $user->role === 'root' && $user->tenant_id === null;
+    }
 }

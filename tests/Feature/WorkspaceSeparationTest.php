@@ -18,10 +18,10 @@ class WorkspaceSeparationTest extends TestCase
     // =========================================================================
     public function test_unauthenticated_user_cannot_access_trimly_admin(): void
     {
-        $this->get('/trimly-root')->assertRedirect('/login');
-        $this->get('/trimly-root/clients')->assertRedirect('/login');
-        $this->get('/trimly-root/features')->assertRedirect('/login');
-        $this->get('/trimly-root/audit')->assertRedirect('/login');
+        $this->get('/trimly-root')->assertRedirect('/workspace/login');
+        $this->get('/trimly-root/clients')->assertRedirect('/workspace/login');
+        $this->get('/trimly-root/features')->assertRedirect('/workspace/login');
+        $this->get('/trimly-root/audit')->assertRedirect('/workspace/login');
     }
 
     // =========================================================================
@@ -29,9 +29,9 @@ class WorkspaceSeparationTest extends TestCase
     // =========================================================================
     public function test_unauthenticated_user_cannot_access_dashboard(): void
     {
-        $this->get('/dashboard')->assertRedirect('/login');
-        $this->get('/appointments')->assertRedirect('/login');
-        $this->get('/customers')->assertRedirect('/login');
+        $this->get('/dashboard')->assertRedirect('/workspace/login');
+        $this->get('/appointments')->assertRedirect('/workspace/login');
+        $this->get('/customers')->assertRedirect('/workspace/login');
     }
 
     // =========================================================================
@@ -46,7 +46,7 @@ class WorkspaceSeparationTest extends TestCase
             'tenant_id' => null,
         ]);
 
-        $response = $this->post('/login', [
+        $response = $this->post('/workspace/login', [
             'email' => $admin->email,
             'password' => 'password',
         ]);
@@ -64,12 +64,12 @@ class WorkspaceSeparationTest extends TestCase
 
         $owner = User::query()->where('email', 'demo@trimly.test')->firstOrFail();
 
-        $response = $this->post('/login', [
+        $response = $this->post('/workspace/login', [
             'email' => 'demo@trimly.test',
             'password' => 'TrimlyDemo!2026',
         ]);
 
-        $response->assertRedirect('/dashboard');
+        $response->assertRedirect('/workspace/dashboard');
         $this->assertAuthenticatedAs($owner);
     }
 
@@ -276,14 +276,14 @@ class WorkspaceSeparationTest extends TestCase
         $response = $this->get('/trimly-root');
         $response->assertStatus(403);
 
-        $this->post('/logout')->assertRedirect('/login');
+        $this->post('/workspace/logout')->assertRedirect('/workspace/login');
 
-        $response = $this->post('/login', [
+        $response = $this->post('/workspace/login', [
             'email' => 'demo@trimly.test',
             'password' => 'TrimlyDemo!2026',
         ]);
 
-        $response->assertRedirect('/dashboard');
+        $response->assertRedirect('/workspace/dashboard');
     }
 
     // =========================================================================
@@ -297,7 +297,7 @@ class WorkspaceSeparationTest extends TestCase
         $this->assertSame('root', $admin->role);
         $this->assertNull($admin->tenant_id);
 
-        $response = $this->post('/login', [
+        $response = $this->post('/workspace/login', [
             'email' => 'root@trimly.com',
             'password' => 'root',
         ]);
@@ -320,12 +320,12 @@ class WorkspaceSeparationTest extends TestCase
         $this->assertSame('manager', $owner->role);
         $this->assertNotNull($owner->tenant_id);
 
-        $response = $this->post('/login', [
+        $response = $this->post('/workspace/login', [
             'email' => 'demo@trimly.test',
             'password' => 'TrimlyDemo!2026',
         ]);
 
-        $response->assertRedirect('/dashboard');
+        $response->assertRedirect('/workspace/dashboard');
         $this->assertAuthenticatedAs($owner);
 
         $this->get('/dashboard')->assertOk();

@@ -9,11 +9,11 @@ class WebsiteSettingPolicy
 {
     public function viewAny(User $user): bool
     {
-        return $user->tenant_id !== null;
+        return $user->role === 'root' || ($user->tenant_id !== null && in_array($user->role, ['manager'], true));
     }
 
     public function update(User $user): bool
     {
-        return $user->tenant_id !== null && in_array($user->role, ['manager'], true);
+        return $user->role === 'root' || ($user->tenant_id !== null && in_array($user->role, ['manager'], true));
     }
 }

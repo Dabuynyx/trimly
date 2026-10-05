@@ -81,8 +81,8 @@ class PlatformSystemHealthTest extends TestCase
 
     public function test_unauthenticated_user_redirected_to_login(): void
     {
-        $this->get('/trimly-root/health')->assertRedirect('/login');
-        $this->post('/trimly-root/health/refresh')->assertRedirect('/login');
+        $this->get('/trimly-root/health')->assertRedirect('/workspace/login');
+        $this->post('/trimly-root/health/refresh')->assertRedirect('/workspace/login');
     }
 
     public function test_sidebar_contains_system_health_under_monitor(): void

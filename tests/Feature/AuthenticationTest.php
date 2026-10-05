@@ -14,7 +14,7 @@ class AuthenticationTest extends TestCase
 
     public function test_login_page_is_available(): void
     {
-        $this->get('/login')->assertOk();
+        $this->get('/workspace/login')->assertOk();
     }
 
     public function test_user_can_login_with_valid_credentials(): void
@@ -24,12 +24,12 @@ class AuthenticationTest extends TestCase
             'is_active' => true,
         ]);
 
-        $response = $this->post('/login', [
+        $response = $this->post('/workspace/login', [
             'email' => $user->email,
             'password' => 'password',
         ]);
 
-        $response->assertRedirect('/dashboard');
+        $response->assertRedirect('/workspace/dashboard');
         $this->assertAuthenticatedAs($user);
     }
 
@@ -42,7 +42,7 @@ class AuthenticationTest extends TestCase
             'tenant_id' => null,
         ]);
 
-        $response = $this->post('/login', [
+        $response = $this->post('/workspace/login', [
             'email' => $admin->email,
             'password' => 'password',
         ]);
@@ -61,12 +61,12 @@ class AuthenticationTest extends TestCase
         $this->assertSame('manager', $user->role);
         $this->assertTrue((bool) $user->is_active);
 
-        $response = $this->post('/login', [
+        $response = $this->post('/workspace/login', [
             'email' => 'demo@trimly.test',
             'password' => 'TrimlyDemo!2026',
         ]);
 
-        $response->assertRedirect('/dashboard');
+        $response->assertRedirect('/workspace/dashboard');
         $this->assertAuthenticatedAs($user);
     }
 
@@ -77,7 +77,7 @@ class AuthenticationTest extends TestCase
             'is_active' => true,
         ]);
 
-        $this->post('/login', [
+        $this->post('/workspace/login', [
             'email' => $user->email,
             'password' => 'wrong-password',
         ])->assertSessionHasErrors('email');
@@ -92,7 +92,7 @@ class AuthenticationTest extends TestCase
             'is_active' => false,
         ]);
 
-        $this->post('/login', [
+        $this->post('/workspace/login', [
             'email' => $user->email,
             'password' => 'password',
         ])->assertSessionHasErrors('email');
@@ -105,14 +105,43 @@ class AuthenticationTest extends TestCase
         $user = User::factory()->create();
 
         $this->actingAs($user)
-            ->post('/logout')
-            ->assertRedirect('/login');
+            ->post('/workspace/logout')
+            ->assertRedirect('/workspace/login');
 
         $this->assertGuest();
     }
 
     public function test_dashboard_requires_authentication(): void
     {
-        $this->get('/dashboard')->assertRedirect('/login');
+        $this->get('/dashboard')->assertRedirect('/workspace/login');
+    }
+
+    public function test_topbar_renders_sign_out_button_in_tenant_layout(): void
+    {
+        $user = User::factory()->create();
+
+        $response = $this->actingAs($user)->get('/dashboard');
+
+        $response->assertOk();
+        $response->assertSee('topbar-logout-btn');
+        $response->assertSee('Sign out');
+    }
+
+    public function test_topbar_renders_sign_out_button_in_platform_layout(): void
+    {
+        $root = User::query()->create([
+            'name' => 'Root Admin',
+            'email' => 'root-admin@trimly.test',
+            'password' => bcrypt('Root!2026'),
+            'role' => 'root',
+            'is_active' => true,
+            'tenant_id' => null,
+        ]);
+
+        $response = $this->actingAs($root)->get('/trimly-root');
+
+        $response->assertOk();
+        $response->assertSee('topbar-logout-btn');
+        $response->assertSee('Sign out');
     }
 }

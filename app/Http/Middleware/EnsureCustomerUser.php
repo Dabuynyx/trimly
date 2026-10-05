@@ -23,10 +23,13 @@ class EnsureCustomerUser
 
         if ($user->role !== 'customer') {
             // If staff/manager/root, they should not access customer portal as ordinary customer
+            if (\App\Services\TenantDomainService::isCustomerDomain($request)) {
+                abort(403, 'Workplace users cannot access the customer portal.');
+            }
             if ($user->role === 'root') {
                 return redirect()->route('platform.dashboard');
             }
-            return redirect()->route('dashboard');
+            return redirect()->route('workspace.dashboard');
         }
 
         if (! $user->is_active) {

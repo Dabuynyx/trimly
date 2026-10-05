@@ -49,23 +49,36 @@ class Appointment extends Model
         return $ref;
     }
 
-    public function getStartDateTime(): Carbon
+    public function getStartDateTime(?string $timezone = null): Carbon
     {
+        $tz = $timezone;
+        if (! $tz && $this->tenant) {
+            $tz = $this->tenant->getSetting('timezone');
+        }
+        if (! $tz || ! in_array($tz, \DateTimeZone::listIdentifiers(), true)) {
+            $tz = config('app.timezone', 'UTC');
+        }
+
         $dateStr = is_object($this->date) ? $this->date->format('Y-m-d') : (string) $this->date;
         $timeStr = is_object($this->start_time) ? $this->start_time->format('H:i') : substr((string) $this->start_time, 0, 5);
-        return Carbon::parse($dateStr . ' ' . $timeStr);
+        return Carbon::parse($dateStr . ' ' . $timeStr, $tz);
     }
 
     public function isPast(): bool
     {
-        return $this->getStartDateTime()->isPast();
+        $tz = $this->tenant ? $this->tenant->getSetting('timezone') : null;
+        if (! $tz || ! in_array($tz, \DateTimeZone::listIdentifiers(), true)) {
+            $tz = config('app.timezone', 'UTC');
+        }
+
+        return $this->getStartDateTime($tz)->isBefore(Carbon::now($tz));
     }
 
     public function isCancellable(?string &$reason = null): bool
     {
         $statusVal = is_string($this->status) ? $this->status : $this->status->value;
-        if (! in_array($statusVal, ['pending', 'confirmed'], true)) {
-            $reason = 'Only pending or confirmed appointments can be cancelled.';
+        if (! in_array($statusVal, ['pending', 'confirmed', 'rescheduled'], true)) {
+            $reason = 'Only pending, confirmed, or rescheduled appointments can be cancelled.';
             return false;
         }
 
@@ -82,10 +95,15 @@ class Appointment extends Model
                 return false;
             }
 
+            $tz = $tenant->getSetting('timezone');
+            if (! $tz || ! in_array($tz, \DateTimeZone::listIdentifiers(), true)) {
+                $tz = config('app.timezone', 'UTC');
+            }
+
             $minHours = (int) $tenant->getSetting('booking_min_cancellation_hours', '2');
             if ($minHours > 0) {
-                $cutoff = Carbon::now()->addHours($minHours);
-                if ($this->getStartDateTime()->isBefore($cutoff)) {
+                $cutoff = Carbon::now($tz)->addHours($minHours);
+                if ($this->getStartDateTime($tz)->isBefore($cutoff)) {
                     $reason = "Cancellations must be made at least {$minHours} hours in advance.";
                     return false;
                 }
@@ -98,8 +116,8 @@ class Appointment extends Model
     public function isReschedulable(?string &$reason = null): bool
     {
         $statusVal = is_string($this->status) ? $this->status : $this->status->value;
-        if (! in_array($statusVal, ['pending', 'confirmed'], true)) {
-            $reason = 'Only pending or confirmed appointments can be rescheduled.';
+        if (! in_array($statusVal, ['pending', 'confirmed', 'rescheduled'], true)) {
+            $reason = 'Only pending, confirmed, or rescheduled appointments can be rescheduled.';
             return false;
         }
 
@@ -116,10 +134,15 @@ class Appointment extends Model
                 return false;
             }
 
+            $tz = $tenant->getSetting('timezone');
+            if (! $tz || ! in_array($tz, \DateTimeZone::listIdentifiers(), true)) {
+                $tz = config('app.timezone', 'UTC');
+            }
+
             $minHours = (int) $tenant->getSetting('booking_min_rescheduling_hours', '2');
             if ($minHours > 0) {
-                $cutoff = Carbon::now()->addHours($minHours);
-                if ($this->getStartDateTime()->isBefore($cutoff)) {
+                $cutoff = Carbon::now($tz)->addHours($minHours);
+                if ($this->getStartDateTime($tz)->isBefore($cutoff)) {
                     $reason = "Rescheduling must be requested at least {$minHours} hours in advance.";
                     return false;
                 }

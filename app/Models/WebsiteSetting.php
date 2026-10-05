@@ -18,4 +18,22 @@ class WebsiteSetting extends Model
     {
         return $this->belongsTo(Tenant::class);
     }
+
+    public function newCollection(array $models = []): \Illuminate\Database\Eloquent\Collection
+    {
+        return new class($models) extends \Illuminate\Database\Eloquent\Collection {
+            public function get($key, $default = null)
+            {
+                if (is_string($key) && ! is_numeric($key)) {
+                    $item = $this->firstWhere('key', $key);
+                    if ($item !== null && $item->value !== null && $item->value !== '') {
+                        return $item->value;
+                    }
+                    return value($default);
+                }
+
+                return parent::get($key, $default);
+            }
+        };
+    }
 }

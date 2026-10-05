@@ -54,7 +54,7 @@ class PlatformSystemSettingsTest extends TestCase
     public function test_guest_cannot_access_system_settings(): void
     {
         $response = $this->get('/trimly-root/settings');
-        $response->assertRedirect('/login');
+        $response->assertRedirect('/workspace/login');
     }
 
     public function test_non_root_user_cannot_access_system_settings(): void

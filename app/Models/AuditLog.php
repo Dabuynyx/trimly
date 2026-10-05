@@ -15,6 +15,8 @@ class AuditLog extends Model
         'tenant_id',
         'user_id',
         'event',
+        'category',
+        'severity',
         'auditable_type',
         'auditable_id',
         'metadata',

@@ -38,6 +38,8 @@ class AuthServiceProvider extends ServiceProvider
         Gate::define('createBranch', [BranchPolicy::class, 'create']);
         Gate::define('updateBranch', [BranchPolicy::class, 'update']);
         Gate::define('deleteBranch', [BranchPolicy::class, 'delete']);
+        Gate::define('restoreBranch', [BranchPolicy::class, 'restore']);
+        Gate::define('forceDeleteBranch', [BranchPolicy::class, 'forceDelete']);
         Gate::define('toggleBranch', [BranchPolicy::class, 'toggle']);
 
         Gate::define('viewAnyCustomer', [CustomerPolicy::class, 'viewAny']);
@@ -73,6 +75,7 @@ class AuthServiceProvider extends ServiceProvider
         Gate::define('createStaff', [StaffPolicy::class, 'create']);
         Gate::define('updateStaff', [StaffPolicy::class, 'update']);
         Gate::define('deleteStaff', [StaffPolicy::class, 'delete']);
+        Gate::define('restoreStaff', [StaffPolicy::class, 'restore']);
 
         Gate::define('viewSettings', [SettingPolicy::class, 'viewAny']);
         Gate::define('updateSettings', [SettingPolicy::class, 'update']);

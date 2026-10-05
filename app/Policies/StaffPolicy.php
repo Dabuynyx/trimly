@@ -30,4 +30,9 @@ class StaffPolicy
     {
         return (int) $user->tenant_id === (int) $staff->tenant_id && in_array($user->role, ['manager'], true);
     }
+
+    public function restore(User $user, User $staff): bool
+    {
+        return (int) $user->tenant_id === (int) $staff->tenant_id && in_array($user->role, ['manager'], true);
+    }
 }

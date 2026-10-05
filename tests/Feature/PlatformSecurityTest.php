@@ -39,9 +39,9 @@ class PlatformSecurityTest extends TestCase
 
     public function test_platform_routes_require_authentication(): void
     {
-        $this->get('/trimly-root')->assertRedirect('/login');
-        $this->get('/trimly-root/clients')->assertRedirect('/login');
-        $this->get('/trimly-root/features')->assertRedirect('/login');
+        $this->get('/trimly-root')->assertRedirect('/workspace/login');
+        $this->get('/trimly-root/clients')->assertRedirect('/workspace/login');
+        $this->get('/trimly-root/features')->assertRedirect('/workspace/login');
     }
 
     public function test_root_cannot_access_client_routes_directly(): void
@@ -76,12 +76,12 @@ class PlatformSecurityTest extends TestCase
         $this->assertSame('active', $tenant->status);
         $this->assertTrue($tenant->is_active);
 
-        $response = $this->post('/login', [
+        $response = $this->post('/workspace/login', [
             'email' => 'demo@trimly.test',
             'password' => 'TrimlyDemo!2026',
         ]);
 
-        $response->assertRedirect('/dashboard');
+        $response->assertRedirect('/workspace/dashboard');
         $this->followRedirects($response)->assertOk();
     }
 
@@ -95,7 +95,7 @@ class PlatformSecurityTest extends TestCase
         $this->assertSame('root', $user->role);
         $this->assertNull($user->tenant_id);
 
-        $response = $this->post('/login', [
+        $response = $this->post('/workspace/login', [
             'email' => 'root@trimly.com',
             'password' => 'root',
         ]);

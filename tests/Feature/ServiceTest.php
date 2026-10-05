@@ -44,7 +44,7 @@ class ServiceTest extends TestCase
     {
         $response = $this->get('/services');
 
-        $response->assertRedirect('/login');
+        $response->assertRedirect('/workspace/login');
     }
 
     public function test_manager_can_create_service(): void
@@ -329,5 +329,24 @@ class ServiceTest extends TestCase
         $appointment->refresh();
         $this->assertNotNull($appointment->service);
         $this->assertSame('Archived Appt Service', $appointment->service->name);
+    }
+
+    public function test_manager_can_force_delete_service(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+        $user = User::query()->where('email', 'demo@trimly.test')->firstOrFail();
+        $this->signIn($user);
+
+        $service = Service::factory()->create([
+            'tenant_id' => $user->tenant_id,
+            'name' => 'To Be Force Deleted Service',
+        ]);
+
+        $this->delete("/services/{$service->id}");
+        $this->assertSoftDeleted('services', ['id' => $service->id]);
+
+        $forceResp = $this->delete("/services/{$service->id}/force");
+        $forceResp->assertRedirect();
+        $this->assertDatabaseMissing('services', ['id' => $service->id]);
     }
 }

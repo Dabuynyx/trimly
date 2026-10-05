@@ -16,6 +16,20 @@ class AppointmentStoreRequest extends FormRequest
         return true;
     }
 
+    protected function prepareForValidation(): void
+    {
+        if ($this->has('price') && ! $this->has('price_cents')) {
+            $price = $this->input('price');
+            $this->merge([
+                'price_cents' => ($price !== null && $price !== '') ? (int) round((float) $price * 100) : null,
+            ]);
+        } elseif ($this->has('price') && $this->input('price') !== null && $this->input('price') !== '') {
+            $this->merge([
+                'price_cents' => (int) round((float) $this->input('price') * 100),
+            ]);
+        }
+    }
+
     public function rules(): array
     {
         $tenantId = auth()->user()?->tenant_id;
@@ -40,7 +54,8 @@ class AppointmentStoreRequest extends FormRequest
             'date' => ['required', 'date', 'after_or_equal:today'],
             'start_time' => ['required', 'date_format:H:i'],
             'end_time' => ['required', 'date_format:H:i', 'after:start_time'],
-            'status' => ['required', 'string', 'in:pending,confirmed,completed,cancelled,no_show'],
+            'status' => ['required', 'string', 'in:pending,confirmed,rescheduled,checked_in,completed,cancelled,no_show'],
+            'price' => ['nullable', 'numeric', 'min:0'],
             'price_cents' => ['nullable', 'integer', 'min:0'],
             'notes' => ['nullable', 'string', 'max:2000'],
         ];
@@ -86,7 +101,7 @@ class AppointmentStoreRequest extends FormRequest
                             ->where('end_time', '>', $startTime);
                     });
                 })
-                ->whereIn('status', ['pending', 'confirmed'])
+                ->whereIn('status', ['pending', 'confirmed', 'rescheduled', 'checked_in'])
                 ->exists();
 
             if ($overlap) {

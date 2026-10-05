@@ -99,31 +99,18 @@ The platform has two separate authorization levels:
 Root users have `tenant_id = null` and access the `/trimly-root` area.
 Tenant users have a real `tenant_id` and access the `/dashboard` workspace.
 
-### Modules
 
-- **Dashboard** — real KPI cards and today's schedule
-- **Branches** — CRUD, activate/deactivate, soft delete
-- **Staff** — team management, roles, branch assignment, availability
-- **Customers** — customer database with search and filters
-- **Services** — service catalog with pricing and duration
-- **Appointments** — scheduling with status workflow
-- **Payments** — payment recording with amount tracking
-- **Reports** — revenue and performance by branch/staff
-- **Settings** — workspace configuration
-- **Audit Log** — activity tracking for managers and root
+### Codebase & File Structure Guide
 
-### Security & Database Safety
+The project is structured into clear, intuitive areas to make manual maintenance effortless:
 
-- CSRF protection on all forms
-- Password hashing
-- Soft deletes for destructive operations
-- Tenant isolation enforced via policies
-- No sensitive data exposure in views or logs
-- Root and tenant workspaces are fully separated
-- **Database Safety Shield ("Never Again")**:
-  - Test suite hard-isolated to SQLite `:memory:` with automatic fail-closed circuit breakers.
-  - Test suite automatically fakes filesystem storage to prevent touching real backup archives.
-  - Native prohibition of destructive commands (`migrate:fresh`, `migrate:refresh`, `migrate:reset`, `db:wipe`) outside safe in-memory testing.
-  - Fail-closed database restore protection requiring target identity, driver, database name, and live connection verification.
-  - See [AGENTS.md](AGENTS.md) for full safety rules and architectural specifications.
+- **1. Core & Root Admin (`routes/sections/core_and_root.php`, `resources/views/platform/`, `app/Http/Controllers/Platform/`)**
+  - Manages the platform super-admin panel (`/trimly-root`), business onboarding, system health, backups, features catalog, and emergency security controls.
+- **2. Domain & Storefront (`routes/sections/domain_and_routing.php`, `resources/views/website/`)**
+  - Manages domain routing, subdomains, shop landing storefronts (`/shop/{tenant}` and `/{tenant}`), and customer reviews.
+- **3. Customer Portal & Booking (`routes/sections/customer_portal.php`, `resources/views/booking/`, `resources/views/portal/`)**
+  - Powers the public customer appointment booking wizard and customer account self-service portal (`/booking` and `/portal`).
+- **4. Business Operations & Workspace (`routes/sections/business_settings.php`, `resources/views/settings/`, `app/Http/Controllers/Admin/`)**
+  - Powers the daily operations for barbershop managers and staff (`/workspace` and `/dashboard`): appointments, calendar, team members, services, customers, business hours, and shop website builder.
+
 

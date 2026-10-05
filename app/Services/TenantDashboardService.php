@@ -94,7 +94,7 @@ class TenantDashboardService
             $appointmentQuery = Appointment::query()
                 ->where('tenant_id', $tenantId)
                 ->whereDate('date', $today)
-                ->with(['customer', 'staff', 'service', 'branch']);
+                ->with(['customer', 'staff', 'service', 'branch', 'payment']);
 
             if ($user->role === 'staff' && $user->branch_id) {
                 $appointmentQuery->where('branch_id', $user->branch_id);

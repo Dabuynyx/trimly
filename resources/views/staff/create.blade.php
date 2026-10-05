@@ -20,12 +20,17 @@
         </div>
     @endif
 
-    <form method="POST" action="{{ route('staff.store') }}">
+    <form method="POST" action="{{ route('staff.store') }}" enctype="multipart/form-data">
         @csrf
         <section class="panel branch-form-card">
             <div class="form-section">
                 <h2>Team member details</h2>
-                <p>Basic information and access for this user.</p>
+                <p>Basic information, photo avatar, and access for this user.</p>
+
+                <!-- Profile Picture / Avatar Upload Component -->
+                <div style="margin-bottom: 24px;">
+                    <x-avatar-uploader name="avatar" :allowRemove="false" />
+                </div>
 
                 <div class="form-grid">
                     <div class="field full">

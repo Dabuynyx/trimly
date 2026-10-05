@@ -17,8 +17,13 @@ class AuthController extends Controller
 {
     use Auditable;
 
-    public function showLogin(): View
+    public function showLogin(Request $request): View|RedirectResponse
     {
+        $tenant = \App\Services\TenantDomainService::resolveTenantFromHost($request);
+        if ($tenant) {
+            return redirect()->route('customer.login', $tenant->slug);
+        }
+
         return view('auth.login', [
             'allowRegistration' => \App\Services\RegistrationService::isRegistrationAllowed(),
         ]);
@@ -26,10 +31,37 @@ class AuthController extends Controller
 
     public function login(Request $request): RedirectResponse
     {
+        $tenant = \App\Services\TenantDomainService::resolveTenantFromHost($request);
+        if ($tenant) {
+            return redirect()->route('customer.login', $tenant->slug);
+        }
+
         $credentials = $request->validate([
             'email' => ['required', 'email'],
             'password' => ['required', 'string'],
         ]);
+
+        $userCandidate = User::where('email', $credentials['email'])->first();
+
+        // Customer accounts must NEVER be allowed to log in through the Work/Manager /workspace/login.
+        if ($userCandidate && $userCandidate->role === 'customer') {
+            $this->logAudit('auth_login_customer_rejected_from_workplace', null, [
+                'email' => $credentials['email'],
+                'tenant_id' => $userCandidate->tenant_id,
+                'reason' => 'Customer account attempted login on workplace portal',
+            ], 'authentication');
+
+            $tenant = $userCandidate->tenant;
+            if ($tenant && $tenant->status === 'active' && $tenant->is_active) {
+                return redirect()->route('customer.login', $tenant->slug)
+                    ->withInput(['email' => $credentials['email']])
+                    ->with('error', 'Customer accounts must sign in through their shop\'s Customer Portal.');
+            }
+
+            return back()
+                ->withErrors(['email' => 'Customer accounts must sign in through their shop\'s Customer Portal.'])
+                ->onlyInput('email');
+        }
 
         if (! Auth::attempt(array_merge($credentials, ['is_active' => true]), $request->boolean('remember'))) {
             $this->logAudit('auth_login_failed', null, [
@@ -53,7 +85,8 @@ class AuthController extends Controller
             $request->session()->put('login.2fa.user_id', $userId);
             $request->session()->put('login.2fa.remember', $remember);
 
-            return redirect()->route('2fa.challenge');
+            $challengeRoute = 'workspace.2fa.challenge';
+            return redirect()->route($challengeRoute);
         }
 
         $request->session()->regenerate();
@@ -69,10 +102,12 @@ class AuthController extends Controller
         ]);
 
         if ($user->role === 'root') {
+            session()->forget('url.intended');
             return redirect()->route('platform.dashboard');
         }
 
         if ($user->role === 'customer') {
+            session()->forget('url.intended');
             if ($user->tenant && $user->tenant->status === 'active' && $user->tenant->is_active) {
                 return redirect()->route('customer.dashboard', $user->tenant->slug);
             }
@@ -94,27 +129,27 @@ class AuthController extends Controller
 
         $intended = session()->pull('url.intended');
 
-        if ($intended && str_starts_with($intended, url('/trimly-root'))) {
-            return redirect()->route('dashboard');
-        }
-
+        // Work/Manager users must stay in the Workspace and NEVER go to /trimly-root or customer portal!
         if ($intended) {
-            return redirect()->to($intended);
+            $intendedPath = parse_url($intended, PHP_URL_PATH) ?? '';
+            if (str_starts_with($intendedPath, '/workspace') || str_starts_with($intendedPath, '/dashboard')) {
+                return redirect()->to($intended);
+            }
         }
 
-        return redirect()->route('dashboard');
+        return redirect()->route('workspace.dashboard');
     }
 
     public function showTwoFactorChallenge(Request $request): View|RedirectResponse
     {
         if (! $request->session()->has('login.2fa.user_id')) {
-            return redirect()->route('login');
+            return redirect()->route('workspace.login');
         }
 
         $user = User::find($request->session()->get('login.2fa.user_id'));
         if (! $user) {
             $request->session()->forget(['login.2fa.user_id', 'login.2fa.remember']);
-            return redirect()->route('login');
+            return redirect()->route('workspace.login');
         }
 
         return view('auth.two-factor-challenge', [
@@ -125,7 +160,7 @@ class AuthController extends Controller
     public function verifyTwoFactorChallenge(Request $request, TwoFactorAuthService $tfaService): RedirectResponse
     {
         if (! $request->session()->has('login.2fa.user_id')) {
-            return redirect()->route('login');
+            return redirect()->route('workspace.login');
         }
 
         $request->validate([
@@ -135,7 +170,7 @@ class AuthController extends Controller
         $user = User::find($request->session()->get('login.2fa.user_id'));
         if (! $user || ! $user->hasTwoFactorEnabled()) {
             $request->session()->forget(['login.2fa.user_id', 'login.2fa.remember']);
-            return redirect()->route('login');
+            return redirect()->route('workspace.login');
         }
 
         $inputCode = trim($request->code);
@@ -218,13 +253,13 @@ class AuthController extends Controller
             return redirect()->route('platform.dashboard');
         }
 
-        return redirect()->route('dashboard');
+        return redirect()->route('workspace.dashboard');
     }
 
     public function cancelTwoFactorChallenge(Request $request): RedirectResponse
     {
         $request->session()->forget(['login.2fa.user_id', 'login.2fa.remember']);
-        return redirect()->route('login');
+        return redirect()->route('workspace.login');
     }
 
     public function logout(Request $request): RedirectResponse
@@ -238,6 +273,6 @@ class AuthController extends Controller
 
         Cookie::queue(Cookie::forget(Auth::guard()->getRecallerName()));
 
-        return redirect('/login');
+        return redirect()->route('workspace.login');
     }
 }

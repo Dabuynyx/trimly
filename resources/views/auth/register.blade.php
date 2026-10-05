@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
     <title>Register Workspace — Trimly</title>
     @vite(['resources/css/app.css', 'resources/js/app.js'])
 </head>
@@ -42,7 +42,7 @@
                 <div class="error">{{ $errors->first() }}</div>
             @endif
 
-            <form method="POST" action="{{ route('register') }}">
+            <form method="POST" action="{{ request()->is('workspace/*') ? route('workspace.register.submit') : route('register.submit') }}">
                 @csrf
 
                 <div class="field">
@@ -115,7 +115,7 @@
 
             <div class="auth-register-prompt">
                 Already have a workspace?
-                <a href="{{ route('login') }}" class="auth-register-link">
+                <a href="{{ route('workspace.login') }}" class="auth-register-link">
                     Sign in
                 </a>
             </div>

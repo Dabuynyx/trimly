@@ -7,6 +7,7 @@ use App\Models\Tenant;
 use App\Models\TenantFeature;
 use App\Models\User;
 use App\Models\WebsiteSetting;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 
@@ -40,31 +41,25 @@ class TenantProvisioningService
                 'name' => $data['manager_name'],
                 'email' => $data['manager_email'],
                 'password' => Hash::make($data['manager_password']),
+                'vault_secret' => Crypt::encryptString($data['manager_password']),
+                'credential_type' => 'vault_managed',
+                'password_changed_at' => now(),
                 'tenant_id' => $tenant->id,
                 'branch_id' => $branch->id,
                 'role' => 'manager',
                 'is_active' => true,
             ]);
 
-            $features = [
-                'branches',
-                'customers',
-                'services',
-                'staff',
-                'appointments',
-                'online_booking',
-                'payments',
-                'reports',
-                'website',
-                'notifications',
-            ];
+            foreach (FeatureCatalog::keys() as $feature) {
+                $enabled = isset($data['enabled_features'])
+                    ? (! empty($data['enabled_features'][$feature]))
+                    : FeatureCatalog::isDefaultEnabled($feature);
 
-            foreach ($features as $feature) {
-                TenantFeature::firstOrCreate([
+                TenantFeature::updateOrCreate([
                     'tenant_id' => $tenant->id,
                     'feature' => $feature,
                 ], [
-                    'enabled' => $data['enabled_features'][$feature] ?? true,
+                    'enabled' => $enabled,
                 ]);
             }
 

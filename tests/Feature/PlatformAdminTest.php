@@ -50,7 +50,7 @@ class PlatformAdminTest extends TestCase
 
     public function test_unauthenticated_user_redirected_to_login(): void
     {
-        $this->get('/trimly-root')->assertRedirect('/login');
-        $this->get('/trimly-root/clients')->assertRedirect('/login');
+        $this->get('/trimly-root')->assertRedirect('/workspace/login');
+        $this->get('/trimly-root/clients')->assertRedirect('/workspace/login');
     }
 }

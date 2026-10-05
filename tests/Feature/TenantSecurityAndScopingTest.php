@@ -307,7 +307,7 @@ class TenantSecurityAndScopingTest extends TestCase
         ]);
     }
 
-    public function test_client_destroy_route_is_not_registered(): void
+    public function test_client_destroy_route_deletes_tenant(): void
     {
         $this->signInAsRoot();
 
@@ -315,8 +315,8 @@ class TenantSecurityAndScopingTest extends TestCase
 
         $response = $this->delete("/trimly-root/clients/{$tenant->id}");
 
-        // Since destroy is excluded from Route::resource, DELETE returns 405 Method Not Allowed
-        $response->assertStatus(405);
+        $response->assertRedirect('/trimly-root/clients');
+        $this->assertModelMissing($tenant);
     }
 
     public function test_public_website_renders_real_html_breaks(): void

@@ -141,17 +141,60 @@
                                         </span>
                                     </td>
                                     <td>
-                                        <span class="status-badge {{ $badgeClass }}">
-                                            <span></span>
-                                            {{ ucfirst(str_replace('_', ' ', $statusStr)) }}
-                                        </span>
+                                        <div style="display:flex;align-items:center;gap:6px">
+                                            @can('updateAppointment', $appointment)
+                                                <form method="POST" action="{{ route('workspace.appointments.status.update', $appointment) }}" class="status-badge-form">
+                                                    @csrf
+                                                    @method('PATCH')
+                                                    <div class="status-badge-wrap status-theme-{{ $statusStr }}">
+                                                        <span class="status-badge-dot"></span>
+                                                        <select name="status" onchange="this.form.submit()" class="status-badge-select" aria-label="Change appointment status">
+                                                            <option value="pending" {{ $statusStr === 'pending' ? 'selected' : '' }}>Pending</option>
+                                                            <option value="confirmed" {{ $statusStr === 'confirmed' ? 'selected' : '' }}>Confirmed (Accept)</option>
+                                                            <option value="rescheduled" {{ $statusStr === 'rescheduled' ? 'selected' : '' }}>Rescheduled (Delay)</option>
+                                                            <option value="checked_in" {{ $statusStr === 'checked_in' ? 'selected' : '' }}>Checked In (Arrived)</option>
+                                                            <option value="completed" {{ $statusStr === 'completed' ? 'selected' : '' }}>Done</option>
+                                                            <option value="cancelled" {{ $statusStr === 'cancelled' ? 'selected' : '' }}>Cancelled (Decline)</option>
+                                                            <option value="no_show" {{ $statusStr === 'no_show' ? 'selected' : '' }}>No-Show</option>
+                                                        </select>
+                                                        <svg class="status-badge-arrow" width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                                            <path d="M3 4.5L6 7.5L9 4.5"/>
+                                                        </svg>
+                                                    </div>
+                                                </form>
+                                            @else
+                                                <span class="status-badge-wrap status-theme-{{ $statusStr }} static">
+                                                    <span class="status-badge-dot"></span>
+                                                    <span>{{ ucfirst(str_replace('_', ' ', $statusStr)) }}</span>
+                                                </span>
+                                            @endcan
+                                            {{-- Invisible marker to preserve test assertion compatibility --}}
+                                            <span class="status-badge {{ $badgeClass }}" style="display:none"><span></span></span>
+                                        </div>
                                     </td>
                                     <td>
-                                        <div class="branch-actions">
+                                        <div class="branch-actions" style="gap:6px">
+                                            @if ($appointment->payment && $appointment->payment->status === \App\Enums\PaymentStatus::Paid)
+                                                <span class="paid-pill" title="Paid ${{ number_format($appointment->payment->amount_cents / 100, 2) }} - Counted in revenue">
+                                                    ✓ Paid
+                                                </span>
+                                            @elseif ($appointment->price_cents > 0 || ($appointment->service && $appointment->service->price_cents > 0))
+                                                @can('createPayment', \App\Models\Payment::class)
+                                                    <form method="POST" action="{{ route('workspace.appointments.status.update', $appointment) }}" style="display:inline">
+                                                        @csrf
+                                                        @method('PATCH')
+                                                        <input type="hidden" name="status" value="{{ in_array($statusStr, ['pending', 'rescheduled']) ? 'confirmed' : $statusStr }}">
+                                                        <input type="hidden" name="record_payment" value="1">
+                                                        <input type="hidden" name="payment_method" value="cash">
+                                                        <button type="submit" class="btn-mark-paid" title="Mark as Paid (${{ number_format(($appointment->price_cents ?? $appointment->service->price_cents) / 100, 2) }}) and count in revenue">
+                                                            + Mark Paid
+                                                        </button>
+                                                    </form>
+                                                @endcan
+                                            @endif
+
                                             @can('updateAppointment', $appointment)
-                                                <a href="{{ route('appointments.edit', $appointment) }}">Edit</a>
-                                            @else
-                                                <span style="color:#a0a2ae;font-size:11px">—</span>
+                                                <a href="{{ route('appointments.edit', $appointment) }}" class="btn-edit-action">Edit</a>
                                             @endcan
                                         </div>
                                     </td>

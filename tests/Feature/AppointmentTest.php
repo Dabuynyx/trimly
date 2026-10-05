@@ -207,7 +207,7 @@ class AppointmentTest extends TestCase
 
         // Unauthenticated redirected
         auth()->logout();
-        $this->get("/appointments/{$appointment->id}/edit")->assertRedirect('/login');
+        $this->get("/appointments/{$appointment->id}/edit")->assertRedirect('/workspace/login');
     }
 
     public function test_authorized_user_can_edit_appointment_and_audit_is_recorded(): void
@@ -269,6 +269,116 @@ class AppointmentTest extends TestCase
             'auditable_type' => Appointment::class,
             'auditable_id' => $appointment->id,
         ]);
+    }
+
+    public function test_manager_can_update_appointment_with_decimal_price(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+
+        $manager = User::query()->where('email', 'demo@trimly.test')->firstOrFail();
+        $branch = Branch::where('tenant_id', $manager->tenant_id)->first();
+        $customer = Customer::factory()->create(['tenant_id' => $manager->tenant_id]);
+        $staff = User::factory()->create(['tenant_id' => $manager->tenant_id, 'role' => 'staff']);
+        $service = Service::factory()->create(['tenant_id' => $manager->tenant_id]);
+
+        $appointment = Appointment::factory()->create([
+            'tenant_id' => $manager->tenant_id,
+            'branch_id' => $branch->id,
+            'customer_id' => $customer->id,
+            'staff_id' => $staff->id,
+            'service_id' => $service->id,
+            'price_cents' => 2500,
+        ]);
+
+        $this->signIn($manager);
+
+        // Edit view displays decimal 25.00
+        $editResponse = $this->get("/appointments/{$appointment->id}/edit");
+        $editResponse->assertOk();
+        $editResponse->assertSee('value="25.00"', false);
+
+        // Update with decimal price e.g. 29.50
+        $response = $this->put("/appointments/{$appointment->id}", [
+            'branch_id' => $branch->id,
+            'customer_id' => $customer->id,
+            'staff_id' => $staff->id,
+            'service_id' => $service->id,
+            'date' => is_object($appointment->date) ? $appointment->date->format('Y-m-d') : substr((string) $appointment->date, 0, 10),
+            'start_time' => '10:00',
+            'end_time' => '10:30',
+            'status' => 'confirmed',
+            'price' => '29.50',
+            'notes' => 'Updated price to 29.50',
+        ]);
+
+        $response->assertRedirect('/appointments');
+        $appointment->refresh();
+        $this->assertSame(2950, $appointment->price_cents);
+    }
+
+    public function test_quick_status_transition_and_payment_revenue_recording(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+
+        $manager = User::query()->where('email', 'demo@trimly.test')->firstOrFail();
+        $branch = Branch::where('tenant_id', $manager->tenant_id)->first();
+        $customer = Customer::factory()->create(['tenant_id' => $manager->tenant_id]);
+        $staff = User::factory()->create(['tenant_id' => $manager->tenant_id, 'role' => 'staff']);
+        $service = Service::factory()->create(['tenant_id' => $manager->tenant_id, 'price_cents' => 3000]);
+
+        $appointment = Appointment::factory()->create([
+            'tenant_id' => $manager->tenant_id,
+            'branch_id' => $branch->id,
+            'customer_id' => $customer->id,
+            'staff_id' => $staff->id,
+            'service_id' => $service->id,
+            'status' => 'pending',
+            'price_cents' => 3000,
+        ]);
+
+        $this->signIn($manager);
+
+        // 1. Confirm (Accept)
+        $resp = $this->patch("/appointments/{$appointment->id}/status", [
+            'status' => 'confirmed',
+        ]);
+        $resp->assertRedirect();
+        $appointment->refresh();
+        $this->assertSame('confirmed', is_object($appointment->status) ? $appointment->status->value : $appointment->status);
+
+        // 2. Rescheduled (Delay)
+        $resp = $this->patch("/appointments/{$appointment->id}/status", [
+            'status' => 'rescheduled',
+        ]);
+        $resp->assertRedirect();
+        $appointment->refresh();
+        $this->assertSame('rescheduled', is_object($appointment->status) ? $appointment->status->value : $appointment->status);
+
+        // 3. Checked In (Arrived)
+        $resp = $this->patch("/appointments/{$appointment->id}/status", [
+            'status' => 'checked_in',
+        ]);
+        $resp->assertRedirect();
+        $appointment->refresh();
+        $this->assertSame('checked_in', is_object($appointment->status) ? $appointment->status->value : $appointment->status);
+
+        // 4. Mark Paid and record revenue
+        $resp = $this->patch("/appointments/{$appointment->id}/status", [
+            'status' => 'completed',
+            'record_payment' => '1',
+            'payment_method' => 'cash',
+        ]);
+        $resp->assertRedirect();
+        $appointment->refresh();
+        $this->assertSame('completed', is_object($appointment->status) ? $appointment->status->value : $appointment->status);
+        $this->assertNotNull($appointment->payment);
+        $this->assertSame(3000, $appointment->payment->amount_cents);
+        $this->assertSame('paid', is_object($appointment->payment->status) ? $appointment->payment->status->value : $appointment->payment->status);
+
+        // Dashboard revenue reflects payment
+        $dashResp = $this->get('/dashboard');
+        $dashResp->assertOk();
+        $dashResp->assertSee('$30.00');
     }
 
     public function test_editing_preserves_tenant_and_branch_isolation(): void
@@ -766,5 +876,125 @@ class AppointmentTest extends TestCase
         $dashList = $this->get('/appointments');
         $dashList->assertOk();
         $dashList->assertSee('Cancelled');
+    }
+
+    public function test_manager_can_force_delete_appointment(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+        $manager = User::query()->where('email', 'demo@trimly.test')->firstOrFail();
+        $branch = Branch::where('tenant_id', $manager->tenant_id)->first();
+        $customer = Customer::factory()->create(['tenant_id' => $manager->tenant_id]);
+        $staff = User::factory()->create(['tenant_id' => $manager->tenant_id]);
+        $service = Service::factory()->create(['tenant_id' => $manager->tenant_id]);
+
+        $appointment = Appointment::factory()->create([
+            'tenant_id' => $manager->tenant_id,
+            'branch_id' => $branch->id,
+            'customer_id' => $customer->id,
+            'staff_id' => $staff->id,
+            'service_id' => $service->id,
+            'date' => now()->addDays(5)->toDateString(),
+            'start_time' => '14:00',
+            'end_time' => '15:00',
+        ]);
+
+        $this->signIn($manager);
+
+        // Archive
+        $this->delete("/appointments/{$appointment->id}");
+        $this->assertSoftDeleted('appointments', ['id' => $appointment->id]);
+
+        // Force delete
+        $forceResp = $this->delete("/appointments/{$appointment->id}/force?tab=archived");
+        $forceResp->assertRedirect('/appointments?tab=archived');
+        $this->assertDatabaseMissing('appointments', ['id' => $appointment->id]);
+    }
+
+    public function test_appointment_search_and_filter(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+        $manager = User::query()->where('email', 'demo@trimly.test')->firstOrFail();
+        $branch = Branch::where('tenant_id', $manager->tenant_id)->first();
+        $customer1 = Customer::factory()->create(['tenant_id' => $manager->tenant_id, 'name' => 'Zeus FilterTest']);
+        $customer2 = Customer::factory()->create(['tenant_id' => $manager->tenant_id, 'name' => 'Apollo Other']);
+        $service = Service::factory()->create(['tenant_id' => $manager->tenant_id]);
+
+        Appointment::factory()->create([
+            'tenant_id' => $manager->tenant_id,
+            'branch_id' => $branch->id,
+            'customer_id' => $customer1->id,
+            'staff_id' => $manager->id,
+            'service_id' => $service->id,
+            'date' => '2026-10-01',
+            'start_time' => '09:00',
+            'end_time' => '10:00',
+        ]);
+
+        Appointment::factory()->create([
+            'tenant_id' => $manager->tenant_id,
+            'branch_id' => $branch->id,
+            'customer_id' => $customer2->id,
+            'staff_id' => $manager->id,
+            'service_id' => $service->id,
+            'date' => '2026-10-02',
+            'start_time' => '11:00',
+            'end_time' => '12:00',
+        ]);
+
+        $this->signIn($manager);
+
+        $searchResp = $this->get('/appointments?search=Zeus');
+        $searchResp->assertOk();
+        $searchResp->assertSee('Zeus FilterTest');
+        $searchResp->assertDontSee('Apollo Other');
+
+        $dateResp = $this->get('/appointments?date=2026-10-02');
+        $dateResp->assertOk();
+        $dateResp->assertSee('Apollo Other');
+        $dateResp->assertDontSee('Zeus FilterTest');
+    }
+
+    public function test_appointment_auto_archives_when_marked_done_and_paid(): void
+    {
+        $this->seed(DatabaseSeeder::class);
+        $manager = User::query()->where('email', 'demo@trimly.test')->firstOrFail();
+        $branch = Branch::where('tenant_id', $manager->tenant_id)->first();
+        $customer = Customer::factory()->create(['tenant_id' => $manager->tenant_id]);
+        $service = Service::factory()->create(['tenant_id' => $manager->tenant_id, 'price_cents' => 3000]);
+
+        $appointment = Appointment::factory()->create([
+            'tenant_id' => $manager->tenant_id,
+            'branch_id' => $branch->id,
+            'customer_id' => $customer->id,
+            'staff_id' => $manager->id,
+            'service_id' => $service->id,
+            'status' => 'confirmed',
+            'price_cents' => 3000,
+        ]);
+
+        $this->signIn($manager);
+
+        // 1. Updating status to completed without payment should NOT auto-archive
+        $resp1 = $this->patch("/appointments/{$appointment->id}/status", [
+            'status' => 'completed',
+        ]);
+        $resp1->assertRedirect();
+        $appointment->refresh();
+        $this->assertNull($appointment->deleted_at);
+        $this->assertSame('completed', is_object($appointment->status) ? $appointment->status->value : $appointment->status);
+
+        // 2. Marking as paid while status is completed SHOULD auto-archive
+        $resp2 = $this->patch("/appointments/{$appointment->id}/status", [
+            'status' => 'completed',
+            'record_payment' => '1',
+            'payment_method' => 'cash',
+        ]);
+        $resp2->assertRedirect();
+        $this->assertSoftDeleted('appointments', ['id' => $appointment->id]);
+
+        // Verify it appears in the Archived tab
+        $archivedResp = $this->get('/appointments?tab=archived');
+        $archivedResp->assertOk();
+        $archivedResp->assertSee($customer->name);
     }
 }

@@ -30,6 +30,11 @@
                     </div>
 
                     <div class="field">
+                        <label for="domain">Custom Domain</label>
+                        <input id="domain" type="text" name="domain" value="{{ old('domain', $tenant->domain) }}" placeholder="e.g. barbershop.com">
+                    </div>
+
+                    <div class="field">
                         <label for="status">Status</label>
                         <select id="status" name="status" required>
                             <option value="active" {{ old('status', $tenant->status) === 'active' ? 'selected' : '' }}>Active</option>

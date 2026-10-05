@@ -29,7 +29,14 @@ class ClientController extends Controller
 
     public function index(Request $request): View
     {
+        $tab = $request->query('tab', 'active');
         $query = Tenant::query();
+
+        if ($tab === 'archived') {
+            $query->onlyTrashed();
+        } else {
+            $query->withoutTrashed();
+        }
 
         if ($request->filled('search')) {
             $search = $request->search;
@@ -55,7 +62,12 @@ class ClientController extends Controller
 
         $maintenanceMode = (bool) root_setting('general_maintenance_mode', false);
 
-        return view('platform.clients.index', compact('clients', 'maintenanceMode'));
+        $counts = [
+            'active_total' => Tenant::withoutTrashed()->count(),
+            'archived_total' => Tenant::onlyTrashed()->count(),
+        ];
+
+        return view('platform.clients.index', compact('clients', 'maintenanceMode', 'tab', 'counts'));
     }
 
     public function create(): View
@@ -320,5 +332,45 @@ class ClientController extends Controller
         $this->logAudit('client_suspended', $tenant, ['status' => 'suspended']);
 
         return back()->with('success', 'Client suspended.');
+    }
+
+    public function archive(Tenant $tenant): RedirectResponse
+    {
+        $tenant->update(['status' => 'inactive']);
+        $tenant->delete();
+
+        $this->logAudit('client_archived', $tenant, ['name' => $tenant->name]);
+
+        return redirect()->route('platform.clients.index')
+            ->with('success', "Client '{$tenant->name}' archived successfully.");
+    }
+
+    public function restore(int $id): RedirectResponse
+    {
+        $tenant = Tenant::onlyTrashed()->findOrFail($id);
+        $tenant->restore();
+        $tenant->update(['status' => 'active']);
+
+        $this->logAudit('client_restored', $tenant, ['name' => $tenant->name]);
+
+        return redirect()->route('platform.clients.index')
+            ->with('success', "Client '{$tenant->name}' restored successfully.");
+    }
+
+    public function destroy(Tenant $tenant): RedirectResponse
+    {
+        $name = $tenant->name;
+        $id = $tenant->id;
+
+        $tenant->websiteSettings()->delete();
+        $tenant->media()->delete();
+        $tenant->branches()->delete();
+        $tenant->users()->delete();
+        $tenant->forceDelete();
+
+        $this->logAudit('client_permanently_deleted', null, ['id' => $id, 'name' => $name]);
+
+        return redirect()->route('platform.clients.index')
+            ->with('success', "Client '{$name}' deleted permanently.");
     }
 }

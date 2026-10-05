@@ -65,7 +65,7 @@ class PlatformBackupTest extends TestCase
     public function test_guest_cannot_access_backups(): void
     {
         $response = $this->get('/trimly-root/backups');
-        $response->assertRedirect('/login');
+        $response->assertRedirect('/workspace/login');
     }
 
     public function test_tenant_user_cannot_access_backups(): void

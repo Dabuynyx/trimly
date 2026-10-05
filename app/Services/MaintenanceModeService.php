@@ -147,7 +147,7 @@ class MaintenanceModeService
                 'accessible' => true,
                 'status_label' => 'Accessible',
                 'badge_class' => 'active',
-                'description' => '/login and /logout for platform and workspace users',
+                'description' => '/workspace/login and /workspace/logout for platform and workspace users',
                 'impact_note' => 'Authentication remains online for session recovery and platform login.',
             ],
             'tenant_data' => [

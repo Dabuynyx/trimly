@@ -195,7 +195,7 @@ class MaintenanceModeTest extends TestCase
         $this->seedDemoTenant();
         $this->enableMaintenance();
 
-        $response = $this->post('/login', [
+        $response = $this->post('/workspace/login', [
             'email' => 'demo@trimly.test',
             'password' => 'TrimlyDemo!2026',
         ]);
@@ -213,15 +213,15 @@ class MaintenanceModeTest extends TestCase
         $this->seedDemoTenant();
         $this->enableMaintenance();
 
-        $this->get('/login')->assertOk();
-        $this->get('/login')->assertViewIs('auth.login');
+        $this->get('/workspace/login')->assertOk();
+        $this->get('/workspace/login')->assertViewIs('auth.login');
     }
 
     public function test_root_redirects_to_login_during_maintenance(): void
     {
         $this->enableMaintenance();
 
-        $this->get('/')->assertRedirect('/login');
+        $this->get('/')->assertRedirect('/workspace/login');
     }
 
     public function test_root_still_accesses_trimly_root_during_maintenance_mode(): void
@@ -253,7 +253,7 @@ class MaintenanceModeTest extends TestCase
             ]
         );
 
-        $response = $this->post('/login', [
+        $response = $this->post('/workspace/login', [
             'email' => 'login-root@trimly.test',
             'password' => 'Root!2026',
         ]);
@@ -433,10 +433,10 @@ class MaintenanceModeTest extends TestCase
 
         // 5. Confirm "Return to Login" is visible.
         $response->assertSee('Return to Login');
-        $response->assertSee(route('login'));
+        $response->assertSee(route('workspace.login'));
 
-        // 6. Click it and confirm it reaches /login.
-        $loginResponse = $this->get('/login');
+        // 6. Click it and confirm it reaches /workspace/login.
+        $loginResponse = $this->get('/workspace/login');
         $loginResponse->assertOk();
         $loginResponse->assertSee('Welcome back');
         $loginResponse->assertSee('Sign in to your Trimly workspace.');
@@ -454,8 +454,8 @@ class MaintenanceModeTest extends TestCase
         // Root can still access platform dashboard during maintenance
         $this->get('/trimly-root')->assertOk();
 
-        // Root visiting /login is still redirected to platform dashboard
-        $response = $this->get('/login');
+        // Root visiting /workspace/login is still redirected to platform dashboard
+        $response = $this->get('/workspace/login');
         $response->assertRedirect('/trimly-root');
         $this->assertAuthenticatedAs($admin);
     }
@@ -464,14 +464,14 @@ class MaintenanceModeTest extends TestCase
     {
         $this->disableMaintenance();
 
-        // 1. Root route redirects to login
-        $this->get('/')->assertRedirect('/login');
+        // 1. Root route redirects to workspace login
+        $this->get('/')->assertRedirect('/workspace/login');
 
         // 2. Login page is 200 OK
-        $this->get('/login')->assertOk();
+        $this->get('/workspace/login')->assertOk();
 
         // 3. Register page is 200 OK
-        $this->get('/register')->assertOk();
+        $this->get('/workspace/register')->assertOk();
     }
 
     public function test_maintenance_off_allows_valid_tenant_workspace_access(): void
@@ -495,8 +495,8 @@ class MaintenanceModeTest extends TestCase
         $tenant = $this->seedDemoTenant();
         $this->enableMaintenance();
 
-        // Guest accessing /login is allowed
-        $this->get('/login')->assertOk();
+        // Guest accessing /workspace/login is allowed
+        $this->get('/workspace/login')->assertOk();
 
         // Guest accessing public booking is blocked when maintenance is on
         $this->get('/booking/' . $tenant->slug)->assertStatus(503);
@@ -648,22 +648,22 @@ class MaintenanceModeTest extends TestCase
         $this->disableMaintenance();
         $this->seedDemoTenant();
 
-        // Guest visiting /login gets 200 OK
-        $this->get('/login')->assertOk();
+        // Guest visiting /workspace/login gets 200 OK
+        $this->get('/workspace/login')->assertOk();
 
-        // Authenticated tenant user visiting /login is redirected to /dashboard (not blocked)
+        // Authenticated tenant user visiting /workspace/login is redirected to /workspace/dashboard (not blocked)
         $this->signInAsTenant('trimly-demo', 'demo@trimly.test');
-        $this->get('/login')->assertRedirect('/dashboard');
+        $this->get('/workspace/login')->assertRedirect('/workspace/dashboard');
 
         // When maintenance is ON:
         $this->enableMaintenance();
 
-        // Authenticated tenant visiting /login is not redirected into a 503 loop, but stays on login
-        $this->get('/login')->assertOk();
+        // Authenticated tenant visiting /workspace/login is not redirected into a 503 loop, but stays on login
+        $this->get('/workspace/login')->assertOk();
 
-        // Authenticated root visiting /login is redirected to /trimly-root (and trimly-root is 200 OK)
+        // Authenticated root visiting /workspace/login is redirected to /trimly-root (and trimly-root is 200 OK)
         $this->signInAsRoot();
-        $this->get('/login')->assertRedirect('/trimly-root');
+        $this->get('/workspace/login')->assertRedirect('/trimly-root');
         $this->get('/trimly-root')->assertOk();
     }
 

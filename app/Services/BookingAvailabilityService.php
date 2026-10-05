@@ -17,7 +17,7 @@ class BookingAvailabilityService
     /**
      * Get available booking dates for tenant (e.g. next N days, up to max booking horizon).
      */
-    public function getAvailableDates(int $days = 14, ?Tenant $tenant = null): array
+    public function getAvailableDates(int $days = 14, ?Tenant $tenant = null, ?string $timezone = null): array
     {
         if ($tenant) {
             $maxFutureDays = (int) $tenant->getSetting('booking_max_future_days', 30);
@@ -27,8 +27,9 @@ class BookingAvailabilityService
             $allowSameDay = true;
         }
 
+        $validTz = $timezone && in_array($timezone, \DateTimeZone::listIdentifiers(), true) ? $timezone : null;
         $dates = [];
-        $today = Carbon::today();
+        $today = $validTz ? Carbon::today($validTz) : Carbon::today();
         $startOffset = $allowSameDay ? 0 : 1;
 
         for ($i = $startOffset; $i < ($days + $startOffset); $i++) {
@@ -36,6 +37,9 @@ class BookingAvailabilityService
             $dates[] = [
                 'value' => $d->toDateString(),
                 'label' => $i === 0 ? 'Today (' . $d->format('M j') . ')' : ($i === 1 ? 'Tomorrow (' . $d->format('M j') . ')' : $d->format('D, M j')),
+                'day_name' => $i === 0 ? 'Today' : ($i === 1 ? 'Tomorrow' : $d->format('D')),
+                'day_number' => $d->format('j'),
+                'month_name' => $d->format('M'),
                 'is_today' => $i === 0,
             ];
         }
@@ -46,10 +50,18 @@ class BookingAvailabilityService
     /**
      * Calculate available time slots for a specific date, branch, service, and optional staff member.
      */
-    public function getAvailableSlots(Tenant $tenant, Branch $branch, Service $service, ?int $staffId, string $date): array
+    public function getAvailableSlots(Tenant $tenant, Branch $branch, Service $service, ?int $staffId, string $date, ?string $timezone = null): array
     {
-        $targetDate = Carbon::parse($date)->startOfDay();
-        $today = Carbon::today();
+        $validTz = $timezone && in_array($timezone, \DateTimeZone::listIdentifiers(), true) ? $timezone : null;
+        if (! $validTz) {
+            $tenantTz = $tenant->getSetting('timezone');
+            if ($tenantTz && in_array($tenantTz, \DateTimeZone::listIdentifiers(), true)) {
+                $validTz = $tenantTz;
+            }
+        }
+
+        $targetDate = $validTz ? Carbon::parse($date, $validTz)->startOfDay() : Carbon::parse($date)->startOfDay();
+        $today = $validTz ? Carbon::today($validTz) : Carbon::today();
 
         if ($targetDate->isBefore($today)) {
             return [];
@@ -95,7 +107,8 @@ class BookingAvailabilityService
         $branchClose = Carbon::createFromFormat('H:i', $closeTimeStr);
         $duration = (int) max(15, $service->duration_minutes);
         $bufferMinutes = (int) $tenant->getSetting('booking_buffer_minutes', 0);
-        $leadTimeMinutes = (int) $tenant->getSetting('booking_lead_time_minutes', 30);
+        $leadTimeSetting = $tenant->getSetting('booking_lead_time_minutes');
+        $leadTimeMinutes = $leadTimeSetting !== null ? (int) $leadTimeSetting : 0;
 
         // 2. Resolve Eligible Staff
         $staffQuery = User::query()
@@ -132,14 +145,15 @@ class BookingAvailabilityService
         $bookedAppointments = Appointment::query()
             ->where('tenant_id', $tenant->id)
             ->where('date', $date)
-            ->whereIn('status', ['pending', 'confirmed'])
+            ->whereIn('status', ['pending', 'confirmed', 'rescheduled', 'checked_in'])
             ->get(['start_time', 'end_time', 'staff_id']);
 
         // 5. Generate Candidate Slots
         $slots = [];
         $current = $branchOpen->copy();
         $isToday = $targetDate->isSameDay($today);
-        $cutoffTime = Carbon::now()->addMinutes($leadTimeMinutes);
+        $now = $validTz ? Carbon::now($validTz) : Carbon::now();
+        $cutoffTime = $leadTimeMinutes > 0 ? $now->copy()->addMinutes($leadTimeMinutes) : $now;
 
         while ($current->copy()->addMinutes($duration) <= $branchClose) {
             $slotStart = $current->format('H:i');
@@ -147,8 +161,10 @@ class BookingAvailabilityService
 
             // Skip past slots or slots violating lead time if target date is today
             if ($isToday) {
-                $slotDateTime = Carbon::createFromFormat('H:i', $slotStart);
-                if ($slotDateTime <= $cutoffTime) {
+                $slotDateTime = $validTz
+                    ? Carbon::createFromFormat('Y-m-d H:i', $targetDate->format('Y-m-d') . ' ' . $slotStart, $validTz)
+                    : Carbon::createFromFormat('H:i', $slotStart);
+                if ($slotDateTime <= $cutoffTime || $slotDateTime <= $now) {
                     $current->addMinutes(30);
                     continue;
                 }

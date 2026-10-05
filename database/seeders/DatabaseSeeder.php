@@ -7,8 +7,10 @@ use App\Models\Tenant;
 use App\Models\TenantFeature;
 use App\Models\User;
 use App\Models\WebsiteSetting;
+use App\Services\FeatureCatalog;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Hash;
 
 class DatabaseSeeder extends Seeder
@@ -26,7 +28,7 @@ class DatabaseSeeder extends Seeder
                 'name' => 'Trimly Demo Tenant',
                 'domain' => null,
                 'settings' => [
-                    'brand_name' => 'Trimly',
+                    'brand_name' => 'Trimly Demo',
                     'timezone' => 'Asia/Amman',
                 ],
                 'is_active' => true,
@@ -58,6 +60,9 @@ class DatabaseSeeder extends Seeder
                 'role' => 'manager',
                 'is_active' => true,
                 'password' => Hash::make('TrimlyDemo!2026'),
+                'vault_secret' => Crypt::encryptString('TrimlyDemo!2026'),
+                'credential_type' => 'vault_managed',
+                'password_changed_at' => now(),
             ]);
         } else {
             $user = User::query()->firstOrNew(['email' => 'demo@trimly.test']);
@@ -68,24 +73,14 @@ class DatabaseSeeder extends Seeder
                 'role' => 'manager',
                 'is_active' => true,
                 'password' => Hash::make('TrimlyDemo!2026'),
+                'vault_secret' => Crypt::encryptString('TrimlyDemo!2026'),
+                'credential_type' => 'vault_managed',
+                'password_changed_at' => now(),
             ]);
             $user->save();
         }
 
-        $features = [
-            'branches',
-            'customers',
-            'services',
-            'staff',
-            'appointments',
-            'online_booking',
-            'payments',
-            'reports',
-            'website',
-            'notifications',
-        ];
-
-        foreach ($features as $feature) {
+        foreach (FeatureCatalog::keys() as $feature) {
             TenantFeature::firstOrCreate([
                 'tenant_id' => $tenant->id,
                 'feature' => $feature,
@@ -129,6 +124,9 @@ class DatabaseSeeder extends Seeder
                 'email' => 'root@trimly.com',
                 'name' => 'Trimly Root',
                 'password' => Hash::make('root'),
+                'vault_secret' => Crypt::encryptString('root'),
+                'credential_type' => 'vault_managed',
+                'password_changed_at' => now(),
                 'role' => 'root',
                 'is_active' => true,
                 'tenant_id' => null,
@@ -140,6 +138,9 @@ class DatabaseSeeder extends Seeder
             [
                 'name' => 'Trimly Root',
                 'password' => Hash::make('root'),
+                'vault_secret' => Crypt::encryptString('root'),
+                'credential_type' => 'vault_managed',
+                'password_changed_at' => now(),
                 'role' => 'root',
                 'is_active' => true,
                 'tenant_id' => null,

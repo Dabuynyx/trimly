@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
     <title>Under Maintenance — Trimly</title>
     @vite(['resources/css/app.css', 'resources/js/app.js'])
 </head>
@@ -36,7 +36,7 @@
 
             @if (empty($isCustomer))
                 <div class="auth-actions">
-                    <a href="{{ route('login') }}" class="auth-button" style="display: flex; align-items: center; justify-content: center; text-decoration: none;">
+                    <a href="{{ route('workspace.login') }}" class="auth-button" style="display: flex; align-items: center; justify-content: center; text-decoration: none;">
                         Return to Login
                     </a>
                 </div>

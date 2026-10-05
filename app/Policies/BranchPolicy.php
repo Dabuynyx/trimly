@@ -32,6 +32,16 @@ class BranchPolicy
         return (int) $user->tenant_id === (int) $branch->tenant_id && in_array($user->role, ['manager'], true);
     }
 
+    public function restore(User $user, Branch $branch): bool
+    {
+        return (int) $user->tenant_id === (int) $branch->tenant_id && in_array($user->role, ['manager'], true);
+    }
+
+    public function forceDelete(User $user, Branch $branch): bool
+    {
+        return (int) $user->tenant_id === (int) $branch->tenant_id && in_array($user->role, ['manager'], true);
+    }
+
     public function toggle(User $user, Branch $branch): bool
     {
         return (int) $user->tenant_id === (int) $branch->tenant_id && in_array($user->role, ['manager'], true);

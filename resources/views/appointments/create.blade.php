@@ -20,130 +20,170 @@
         </div>
     @endif
 
-    <form method="POST" action="{{ route('appointments.store') }}">
+    <form method="POST" action="{{ route('appointments.store') }}" class="appointment-form-wrap">
         @csrf
-        <section class="panel branch-form-card">
-            <div class="form-section">
-                <h2>Appointment details</h2>
-                <p>Fill in the booking information.</p>
 
-                <div class="form-grid">
-                    <div class="field">
-                        <label for="branch_id">Branch</label>
-                        <select id="branch_id" name="branch_id" required>
-                            <option value="">Select branch</option>
-                            @foreach ($branches as $branch)
-                                <option value="{{ $branch->id }}" {{ old('branch_id') == $branch->id ? 'selected' : '' }}>
-                                    {{ $branch->name }}
-                                </option>
-                            @endforeach
-                        </select>
-                    </div>
+        @php
+            $initialPrice = old('price', old('price_cents') !== null ? (old('price_cents') / 100) : '');
+        @endphp
 
-                    <div class="field">
-                        <label for="customer_id">Customer</label>
-                        <select id="customer_id" name="customer_id" required>
-                            <option value="">Select customer</option>
-                            @foreach ($customers as $customer)
-                                <option value="{{ $customer->id }}" {{ old('customer_id') == $customer->id ? 'selected' : '' }}>
-                                    {{ $customer->name }}
-                                </option>
-                            @endforeach
-                        </select>
-                    </div>
+        <!-- Box 1: Core Assignment -->
+        <section class="panel form-box-card">
+            <div class="form-box-header">
+                <div>
+                    <h2 class="form-box-title">Assignment & Service</h2>
+                    <p class="form-box-subtitle">Select the customer, location, and assigned specialist.</p>
+                </div>
+                <span class="form-box-badge">Required</span>
+            </div>
 
-                    <div class="field">
-                        <label for="staff_id">Staff</label>
-                        <select id="staff_id" name="staff_id" required>
-                            <option value="">Select staff</option>
-                            @foreach ($staff as $member)
-                                <option value="{{ $member->id }}" {{ old('staff_id') == $member->id ? 'selected' : '' }}>
-                                    {{ $member->name }}
-                                </option>
-                            @endforeach
-                        </select>
-                    </div>
+            <div class="form-box-grid">
+                <div class="field">
+                    <label for="customer_id">Customer <span class="req">*</span></label>
+                    <select id="customer_id" name="customer_id" required>
+                        <option value="">Select customer</option>
+                        @foreach ($customers as $customer)
+                            <option value="{{ $customer->id }}" {{ old('customer_id') == $customer->id ? 'selected' : '' }}>
+                                {{ $customer->name }}
+                            </option>
+                        @endforeach
+                    </select>
+                </div>
 
-                    <div class="field">
-                        <label for="service_id">Service</label>
-                        <select id="service_id" name="service_id" required>
-                            <option value="">Select service</option>
-                            @foreach ($services as $service)
-                                <option value="{{ $service->id }}" {{ old('service_id') == $service->id ? 'selected' : '' }}>
-                                    {{ $service->name }} ({{ $service->duration_minutes }} min)
-                                </option>
-                            @endforeach
-                        </select>
-                    </div>
+                <div class="field">
+                    <label for="branch_id">Branch <span class="req">*</span></label>
+                    <select id="branch_id" name="branch_id" required>
+                        <option value="">Select branch</option>
+                        @foreach ($branches as $branch)
+                            <option value="{{ $branch->id }}" {{ old('branch_id') == $branch->id ? 'selected' : '' }}>
+                                {{ $branch->name }}
+                            </option>
+                        @endforeach
+                    </select>
+                </div>
 
-                    <div class="field">
-                        <label for="date">Date</label>
-                        <input
-                            id="date"
-                            type="date"
-                            name="date"
-                            value="{{ old('date') }}"
-                            required
-                        >
-                    </div>
+                <div class="field">
+                    <label for="service_id">Service <span class="req">*</span></label>
+                    <select id="service_id" name="service_id" required>
+                        <option value="">Select service</option>
+                        @foreach ($services as $service)
+                            <option value="{{ $service->id }}" {{ old('service_id') == $service->id ? 'selected' : '' }}>
+                                {{ $service->name }} ({{ $service->duration_minutes }} min)
+                            </option>
+                        @endforeach
+                    </select>
+                </div>
 
-                    <div class="field">
-                        <label for="start_time">Start time</label>
-                        <input
-                            id="start_time"
-                            type="time"
-                            name="start_time"
-                            value="{{ old('start_time') }}"
-                            required
-                        >
-                    </div>
+                <div class="field">
+                    <label for="staff_id">Staff Member <span class="req">*</span></label>
+                    <select id="staff_id" name="staff_id" required>
+                        <option value="">Select staff</option>
+                        @foreach ($staff as $member)
+                            <option value="{{ $member->id }}" {{ old('staff_id') == $member->id ? 'selected' : '' }}>
+                                {{ $member->name }}
+                            </option>
+                        @endforeach
+                    </select>
+                </div>
+            </div>
+        </section>
 
-                    <div class="field">
-                        <label for="end_time">End time</label>
-                        <input
-                            id="end_time"
-                            type="time"
-                            name="end_time"
-                            value="{{ old('end_time') }}"
-                            required
-                        >
-                    </div>
-
-                    <div class="field">
-                        <label for="status">Status</label>
-                        <select id="status" name="status">
-                            <option value="pending" {{ old('status') === 'pending' ? 'selected' : '' }}>Pending</option>
-                            <option value="confirmed" {{ old('status') === 'confirmed' ? 'selected' : '' }}>Confirmed</option>
-                            <option value="completed" {{ old('status') === 'completed' ? 'selected' : '' }}>Completed</option>
-                            <option value="cancelled" {{ old('status') === 'cancelled' ? 'selected' : '' }}>Cancelled</option>
-                            <option value="no_show" {{ old('status') === 'no_show' ? 'selected' : '' }}>No Show</option>
-                        </select>
-                    </div>
-
-                    <div class="field">
-                        <label for="price_cents">Price ($)</label>
-                        <input
-                            id="price_cents"
-                            type="number"
-                            name="price_cents"
-                            value="{{ old('price_cents') }}"
-                            min="0"
-                            step="1"
-                        >
-                    </div>
-
-                    <div class="field full">
-                        <label for="notes">Notes</label>
-                        <textarea id="notes" name="notes" rows="3" placeholder="Optional notes">{{ old('notes') }}</textarea>
-                    </div>
+        <!-- Box 2: Schedule & Time -->
+        <section class="panel form-box-card">
+            <div class="form-box-header">
+                <div>
+                    <h2 class="form-box-title">Schedule & Timing</h2>
+                    <p class="form-box-subtitle">Set the appointment date and service timeframe.</p>
                 </div>
             </div>
 
-            <div class="form-actions">
-                <a href="{{ route('appointments.index') }}" class="secondary-button">Cancel</a>
-                <button type="submit" class="primary-button">Create appointment</button>
+            <div class="form-box-grid form-box-grid-3">
+                <div class="field">
+                    <label for="date">Date <span class="req">*</span></label>
+                    <input
+                        id="date"
+                        type="date"
+                        name="date"
+                        value="{{ old('date') }}"
+                        required
+                    >
+                </div>
+
+                <div class="field">
+                    <label for="start_time">Start Time <span class="req">*</span></label>
+                    <input
+                        id="start_time"
+                        type="time"
+                        name="start_time"
+                        value="{{ old('start_time') }}"
+                        required
+                    >
+                </div>
+
+                <div class="field">
+                    <label for="end_time">End Time <span class="req">*</span></label>
+                    <input
+                        id="end_time"
+                        type="time"
+                        name="end_time"
+                        value="{{ old('end_time') }}"
+                        required
+                    >
+                </div>
             </div>
         </section>
+
+        <!-- Box 3: Status & Pricing -->
+        <section class="panel form-box-card">
+            <div class="form-box-header">
+                <div>
+                    <h2 class="form-box-title">Status & Pricing</h2>
+                    <p class="form-box-subtitle">Manage appointment status, booking price, and notes.</p>
+                </div>
+            </div>
+
+            <div class="form-box-grid">
+                <div class="field">
+                    <label for="status">Appointment Status</label>
+                    <select id="status" name="status">
+                        <option value="pending" {{ old('status', 'pending') === 'pending' ? 'selected' : '' }}>Pending (New booking)</option>
+                        <option value="confirmed" {{ old('status') === 'confirmed' ? 'selected' : '' }}>Confirmed (Accepted)</option>
+                        <option value="rescheduled" {{ old('status') === 'rescheduled' ? 'selected' : '' }}>Rescheduled (Delayed/Moved)</option>
+                        <option value="checked_in" {{ old('status') === 'checked_in' ? 'selected' : '' }}>Checked In (Arrived)</option>
+                        <option value="completed" {{ old('status') === 'completed' ? 'selected' : '' }}>Done</option>
+                        <option value="cancelled" {{ old('status') === 'cancelled' ? 'selected' : '' }}>Cancelled (Declined)</option>
+                        <option value="no_show" {{ old('status') === 'no_show' ? 'selected' : '' }}>No-Show</option>
+                    </select>
+                </div>
+
+                <div class="field">
+                    <label for="price">Price ($)</label>
+                    <div class="currency-input-wrap">
+                        <span class="currency-prefix">$</span>
+                        <input
+                            id="price"
+                            type="number"
+                            name="price"
+                            value="{{ $initialPrice }}"
+                            min="0"
+                            step="0.01"
+                            placeholder="0.00"
+                        >
+                    </div>
+                    <small class="field-hint">Enter the price in dollars (e.g. 25.00)</small>
+                </div>
+
+                <div class="field field-full">
+                    <label for="notes">Notes</label>
+                    <textarea id="notes" name="notes" rows="3" placeholder="Optional notes regarding client requests, special preferences, or instructions...">{{ old('notes') }}</textarea>
+                </div>
+            </div>
+        </section>
+
+        <div class="form-bottom-bar">
+            <a href="{{ route('appointments.index') }}" class="secondary-button">Cancel</a>
+            <button type="submit" class="primary-button">Create appointment</button>
+        </div>
     </form>
 </div>
 @endsection

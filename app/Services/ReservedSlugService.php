@@ -37,6 +37,7 @@ class ReservedSlugService
         'notifications',
         'account',
         'portal',
+        'recycle-bin',
     ];
 
     public static function all(): array
@@ -51,5 +52,12 @@ class ReservedSlugService
         }
 
         return in_array(strtolower(trim($slug)), self::RESERVED_SLUGS, true);
+    }
+
+    public static function routeConstraint(): string
+    {
+        $reserved = implode('|', array_map('preg_quote', self::RESERVED_SLUGS));
+
+        return '(?!(' . $reserved . ')$)[a-zA-Z0-9\-_\.]+';
     }
 }

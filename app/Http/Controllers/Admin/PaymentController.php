@@ -74,6 +74,18 @@ class PaymentController extends Controller
 
         $this->logAudit('payment_created', $payment, ['amount_cents' => $payment->amount_cents, 'status' => $payment->status]);
 
+        if ($payment->appointment && $payment->status === 'paid') {
+            $appointment = $payment->appointment;
+            $statusVal = is_object($appointment->status) ? $appointment->status->value : (string) $appointment->status;
+            if ($statusVal === 'completed' && ! $appointment->trashed()) {
+                $appointment->delete();
+                $this->logAudit('appointment_archived', $appointment, [
+                    'action' => 'archive',
+                    'trigger' => 'payment_paid_completed',
+                ]);
+            }
+        }
+
         return redirect()
             ->route('payments.index')
             ->with('success', 'Payment recorded successfully.');

@@ -64,6 +64,50 @@ class BusinessHoursTest extends TestCase
             'open_time' => '09:00',
             'close_time' => '17:00',
         ]);
+
+        // Verify times are preserved even when marked closed
+        $this->post('/settings/business-hours', [
+            'branch_id' => $branch->id,
+            'hours' => [
+                [
+                    'day_of_week' => 'monday',
+                    'is_closed' => true,
+                    'open_time' => '09:00',
+                    'close_time' => '17:00',
+                ],
+            ],
+        ]);
+
+        $this->assertDatabaseHas('business_hours', [
+            'tenant_id' => $user->tenant_id,
+            'branch_id' => $branch->id,
+            'day_of_week' => 'monday',
+            'is_closed' => true,
+            'open_time' => '09:00',
+            'close_time' => '17:00',
+        ]);
+
+        // Verify reopening day keeps the times
+        $this->post('/settings/business-hours', [
+            'branch_id' => $branch->id,
+            'hours' => [
+                [
+                    'day_of_week' => 'monday',
+                    'is_closed' => false,
+                    'open_time' => '09:00',
+                    'close_time' => '17:00',
+                ],
+            ],
+        ]);
+
+        $this->assertDatabaseHas('business_hours', [
+            'tenant_id' => $user->tenant_id,
+            'branch_id' => $branch->id,
+            'day_of_week' => 'monday',
+            'is_closed' => false,
+            'open_time' => '09:00',
+            'close_time' => '17:00',
+        ]);
     }
 
     public function test_business_hours_are_branch_specific(): void

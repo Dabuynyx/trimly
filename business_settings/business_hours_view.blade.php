@@ -1,0 +1,1 @@
+../resources/views/settings/business-hours.blade.php

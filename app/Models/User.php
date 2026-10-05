@@ -43,6 +43,11 @@ class User extends Authenticatable
         return $this->belongsTo(Tenant::class);
     }
 
+    public function workspace(): BelongsTo
+    {
+        return $this->tenant();
+    }
+
     public function branch(): BelongsTo
     {
         return $this->belongsTo(Branch::class);
@@ -96,6 +101,18 @@ class User extends Authenticatable
         }
 
         return null;
+    }
+
+    public function getInitialsAttribute(): string
+    {
+        $words = preg_split('/\s+/', trim($this->name ?? ''));
+        if (empty($words) || empty($words[0])) {
+            return '?';
+        }
+        if (count($words) === 1) {
+            return strtoupper(mb_substr($words[0], 0, 1));
+        }
+        return strtoupper(mb_substr($words[0], 0, 1) . mb_substr(end($words), 0, 1));
     }
 
     public function hasTwoFactorEnabled(): bool

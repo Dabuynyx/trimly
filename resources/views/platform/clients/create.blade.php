@@ -27,6 +27,11 @@
                         <input id="slug" type="text" name="slug" value="{{ old('slug') }}" required>
                     </div>
 
+                    <div class="field">
+                        <label for="domain">Custom Domain</label>
+                        <input id="domain" type="text" name="domain" value="{{ old('domain') }}" placeholder="e.g. barbershop.com">
+                    </div>
+
                     @php($selectedTimezone = old('timezone', 'Asia/Amman'))
                     <div class="field">
                         <label for="timezone-search">Timezone</label>
@@ -113,7 +118,7 @@
 
                     <div class="field">
                         <label for="branch_phone">Phone</label>
-                        <input id="branch_phone" type="text" name="branch_phone" value="{{ old('branch_phone') }}">
+                        <input id="branch_phone" type="tel" name="branch_phone" value="{{ old('branch_phone') }}">
                     </div>
                 </div>
             </div>

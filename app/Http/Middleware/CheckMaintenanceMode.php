@@ -32,15 +32,13 @@ class CheckMaintenanceMode
         }
 
         // 4. Platform Authentication Endpoints (for root & platform staff login/logout)
-        if ($request->is('login') || $request->is('login/*') || $request->is('logout')) {
+        if ($request->is('workspace/login') || $request->is('workspace/login/*') || $request->is('workspace/logout') || $request->is('logout')) {
             return $next($request);
         }
 
-        // 5. Main domain home route (redirects to /login, safe if not a tenant custom domain)
+        // 5. Main domain home route (redirects to /workspace/login, safe if not a tenant custom domain)
         if ($request->is('/')) {
-            $host = preg_replace('/:\d+$/', '', (string) ($request->server('HTTP_HOST') ?: $request->getHost()));
-            $isCustomDomain = $host && ! in_array($host, ['localhost', '127.0.0.1', 'trimly.test', 'trimly.app'], true);
-            if (! $isCustomDomain) {
+            if (! \App\Services\TenantDomainService::isCustomerDomain($request)) {
                 return $next($request);
             }
         }
@@ -84,8 +82,7 @@ class CheckMaintenanceMode
 
         // 4. Custom domain root website: / on tenant custom domain
         if ($request->is('/')) {
-            $host = preg_replace('/:\d+$/', '', (string) ($request->server('HTTP_HOST') ?: $request->getHost()));
-            if ($host && ! in_array($host, ['localhost', '127.0.0.1', 'trimly.test', 'trimly.app'], true)) {
+            if (\App\Services\TenantDomainService::isCustomerDomain($request)) {
                 return true;
             }
         }

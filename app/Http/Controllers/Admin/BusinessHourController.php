@@ -5,12 +5,15 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\BusinessHour;
 use App\Models\Branch;
+use App\Traits\Auditable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\View\View;
 
 class BusinessHourController extends Controller
 {
+    use Auditable;
+
     public function index(): View
     {
         $tenantId = auth()->user()->tenant_id;
@@ -74,15 +77,25 @@ class BusinessHourController extends Controller
                     'day_of_week' => $hour['day_of_week'],
                 ],
                 [
-                    'is_closed' => $hour['is_closed'],
-                    'open_time' => $hour['is_closed'] ? null : ($hour['open_time'] ?? null),
-                    'close_time' => $hour['is_closed'] ? null : ($hour['close_time'] ?? null),
+                    'is_closed' => (bool) $hour['is_closed'],
+                    'open_time' => !empty($hour['open_time']) ? $hour['open_time'] : null,
+                    'close_time' => !empty($hour['close_time']) ? $hour['close_time'] : null,
                 ]
             );
         }
 
-        return redirect()
-            ->route('settings.business-hours.index')
+        $this->logAudit('business_hours_updated', null, ['branch_id' => $branchId, 'days' => array_column($validated['hours'], 'day_of_week')], 'settings_and_configuration');
+
+        $redirectUrl = $request->input('_redirect');
+        if (! $redirectUrl) {
+            if (request()->is('workspace/*')) {
+                $redirectUrl = url('/workspace/settings/business-hours');
+            } else {
+                $redirectUrl = route('settings.business-hours.index');
+            }
+        }
+
+        return redirect($redirectUrl)
             ->with('success', 'Business hours saved successfully.');
     }
 }

@@ -18,9 +18,9 @@ class AuthenticationSessionTest extends TestCase
 
         $owner = User::query()->where('email', 'demo@trimly.test')->firstOrFail();
 
-        $response = $this->actingAs($owner)->post('/logout');
+        $response = $this->actingAs($owner)->post('/workspace/logout');
 
-        $response->assertRedirect('/login');
+        $response->assertRedirect('/workspace/login');
         $this->assertGuest();
     }
 
@@ -34,9 +34,9 @@ class AuthenticationSessionTest extends TestCase
         $admin = User::query()->where('email', 'root@trimly.com')->firstOrFail();
         $this->actingAs($admin);
 
-        $response = $this->post('/logout');
+        $response = $this->post('/workspace/logout');
 
-        $response->assertRedirect('/login');
+        $response->assertRedirect('/workspace/login');
         $this->assertGuest();
     }
 
@@ -50,7 +50,7 @@ class AuthenticationSessionTest extends TestCase
         $owner = User::query()->where('email', 'demo@trimly.test')->firstOrFail();
         $this->actingAs($owner);
 
-        $this->post('/logout');
+        $this->post('/workspace/logout');
 
         $this->assertGuest();
     }
@@ -65,9 +65,9 @@ class AuthenticationSessionTest extends TestCase
         $owner = User::query()->where('email', 'demo@trimly.test')->firstOrFail();
         $this->actingAs($owner);
 
-        $this->post('/logout');
+        $this->post('/workspace/logout');
 
-        $response = $this->get('/login');
+        $response = $this->get('/workspace/login');
 
         $response->assertOk();
         $response->assertViewIs('auth.login');
@@ -83,10 +83,10 @@ class AuthenticationSessionTest extends TestCase
         $owner = User::query()->where('email', 'demo@trimly.test')->firstOrFail();
         $this->actingAs($owner);
 
-        $this->post('/logout');
+        $this->post('/workspace/logout');
 
-        $this->get('/dashboard')->assertRedirect('/login');
-        $this->get('/trimly-root')->assertRedirect('/login');
+        $this->get('/dashboard')->assertRedirect('/workspace/login');
+        $this->get('/trimly-root')->assertRedirect('/workspace/login');
     }
 
     // =========================================================================
@@ -99,7 +99,7 @@ class AuthenticationSessionTest extends TestCase
         $owner = User::query()->where('email', 'demo@trimly.test')->firstOrFail();
         $this->actingAs($owner);
 
-        $this->get('/login')->assertRedirect('/dashboard');
+        $this->get('/workspace/login')->assertRedirect('/workspace/dashboard');
     }
 
     // =========================================================================
@@ -112,7 +112,7 @@ class AuthenticationSessionTest extends TestCase
         $admin = User::query()->where('email', 'root@trimly.com')->firstOrFail();
         $this->actingAs($admin);
 
-        $this->get('/login')->assertRedirect('/trimly-root');
+        $this->get('/workspace/login')->assertRedirect('/trimly-root');
     }
 
     // =========================================================================
@@ -146,7 +146,7 @@ class AuthenticationSessionTest extends TestCase
     // =========================================================================
     public function test_unauthenticated_user_cannot_access_trimly_admin(): void
     {
-        $this->get('/trimly-root')->assertRedirect('/login');
+        $this->get('/trimly-root')->assertRedirect('/workspace/login');
     }
 
     // =========================================================================
@@ -154,7 +154,7 @@ class AuthenticationSessionTest extends TestCase
     // =========================================================================
     public function test_unauthenticated_user_cannot_access_dashboard(): void
     {
-        $this->get('/dashboard')->assertRedirect('/login');
+        $this->get('/dashboard')->assertRedirect('/workspace/login');
     }
 
     // =========================================================================
@@ -167,13 +167,13 @@ class AuthenticationSessionTest extends TestCase
         $admin = User::query()->where('email', 'root@trimly.com')->firstOrFail();
         $this->actingAs($admin);
 
-        $this->post('/logout');
+        $this->post('/workspace/logout');
 
-        $this->get('/login')->assertOk();
-        $this->get('/dashboard')->assertRedirect('/login');
-        $this->get('/trimly-root')->assertRedirect('/login');
-        $this->get('/appointments')->assertRedirect('/login');
-        $this->get('/customers')->assertRedirect('/login');
+        $this->get('/workspace/login')->assertOk();
+        $this->get('/dashboard')->assertRedirect('/workspace/login');
+        $this->get('/trimly-root')->assertRedirect('/workspace/login');
+        $this->get('/appointments')->assertRedirect('/workspace/login');
+        $this->get('/customers')->assertRedirect('/workspace/login');
     }
 
     // =========================================================================
@@ -186,11 +186,11 @@ class AuthenticationSessionTest extends TestCase
         $owner = User::query()->where('email', 'demo@trimly.test')->firstOrFail();
         $this->actingAs($owner);
 
-        $this->post('/logout');
+        $this->post('/workspace/logout');
 
-        $this->get('/login')->assertOk();
-        $this->get('/dashboard')->assertRedirect('/login');
-        $this->get('/trimly-root')->assertRedirect('/login');
-        $this->get('/appointments')->assertRedirect('/login');
+        $this->get('/workspace/login')->assertOk();
+        $this->get('/dashboard')->assertRedirect('/workspace/login');
+        $this->get('/trimly-root')->assertRedirect('/workspace/login');
+        $this->get('/appointments')->assertRedirect('/workspace/login');
     }
 }

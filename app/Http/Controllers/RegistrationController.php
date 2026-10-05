@@ -17,8 +17,13 @@ class RegistrationController extends Controller
 {
     use Auditable;
 
-    public function create(): View|Response
+    public function create(Request $request): View|Response|RedirectResponse
     {
+        $tenant = \App\Services\TenantDomainService::resolveTenantFromHost($request);
+        if ($tenant) {
+            return redirect()->route('customer.register', $tenant->slug);
+        }
+
         if (! RegistrationService::isRegistrationAllowed()) {
             return response()->view('auth.registration-unavailable', [
                 'message' => 'Public registration is currently unavailable. Please contact an administrator.',
@@ -30,6 +35,11 @@ class RegistrationController extends Controller
 
     public function store(Request $request, TenantProvisioningService $provisioner): RedirectResponse|Response
     {
+        $tenant = \App\Services\TenantDomainService::resolveTenantFromHost($request);
+        if ($tenant) {
+            return redirect()->route('customer.register', $tenant->slug);
+        }
+
         if (! RegistrationService::isRegistrationAllowed()) {
             return response()->view('auth.registration-unavailable', [
                 'message' => 'Public registration is currently unavailable. Please contact an administrator.',
@@ -94,6 +104,7 @@ class RegistrationController extends Controller
             'email' => $manager->email,
         ], 'client_management');
 
-        return redirect()->route('dashboard')->with('success', 'Welcome to Trimly! Your workspace is ready.');
+        $redirectRoute = $request->is('workspace/*') ? 'workspace.dashboard' : 'dashboard';
+        return redirect()->route($redirectRoute)->with('success', 'Welcome to Trimly! Your workspace is ready.');
     }
 }

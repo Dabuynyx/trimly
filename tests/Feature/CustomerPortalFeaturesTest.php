@@ -204,6 +204,83 @@ class CustomerPortalFeaturesTest extends TestCase
         $this->assertNull($this->customer->user_id);
     }
 
+    public function test_customer_can_update_profile_including_email(): void
+    {
+        $response = $this->actingAs($this->customerUser)
+            ->put(route('customer.profile.update', $this->tenant->slug), [
+                'name' => 'Marcus NewName',
+                'email' => 'marcus.updated@example.com',
+                'phone' => '+1 555-9999',
+            ]);
+
+        $response->assertRedirect();
+        $response->assertSessionHas('success');
+
+        $this->customerUser->refresh();
+        $this->customer->refresh();
+
+        $this->assertEquals('Marcus NewName', $this->customerUser->name);
+        $this->assertEquals('marcus.updated@example.com', $this->customerUser->email);
+        $this->assertEquals('Marcus NewName', $this->customer->name);
+        $this->assertEquals('marcus.updated@example.com', $this->customer->email);
+        $this->assertEquals('+1 555-9999', $this->customer->phone);
+    }
+
+    public function test_customer_profile_update_validates_email_uniqueness(): void
+    {
+        // Create another user
+        User::create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'Other User',
+            'email' => 'other@example.com',
+            'password' => Hash::make('password123'),
+            'role' => 'customer',
+            'is_active' => true,
+        ]);
+
+        // Attempting to update to other user's email should fail
+        $response = $this->actingAs($this->customerUser)
+            ->put(route('customer.profile.update', $this->tenant->slug), [
+                'name' => 'Marcus Cole',
+                'email' => 'other@example.com',
+                'phone' => '+1 555-0199',
+            ]);
+
+        $response->assertRedirect();
+        $response->assertSessionHasErrors(['email' => 'This email is already registered.']);
+
+        // Create another customer with distinct phone
+        Customer::create([
+            'tenant_id' => $this->tenant->id,
+            'name' => 'Other Customer',
+            'phone' => '+1 555-8888',
+            'email' => 'othercust@example.com',
+            'status' => 'active',
+        ]);
+
+        // Attempting to update to existing customer's phone should fail
+        $phoneResponse = $this->actingAs($this->customerUser)
+            ->put(route('customer.profile.update', $this->tenant->slug), [
+                'name' => 'Marcus Cole',
+                'email' => 'marcus@example.com',
+                'phone' => '+1 555-8888',
+            ]);
+
+        $phoneResponse->assertRedirect();
+        $phoneResponse->assertSessionHasErrors(['phone' => 'This phone number is already registered.']);
+
+        // Keeping own email and phone should succeed
+        $response2 = $this->actingAs($this->customerUser)
+            ->put(route('customer.profile.update', $this->tenant->slug), [
+                'name' => 'Marcus Cole',
+                'email' => 'marcus@example.com',
+                'phone' => '+1 555-0199',
+            ]);
+
+        $response2->assertRedirect();
+        $response2->assertSessionHas('success');
+    }
+
     public function test_reset_tokens_and_urls_never_exposed_in_response_session_or_logs(): void
     {
         $loggedMessages = [];
@@ -469,5 +546,155 @@ class CustomerPortalFeaturesTest extends TestCase
             'email' => 'marcus@example.com',
         ]);
         $rateLimitedResponse->assertStatus(429);
+    }
+
+    public function test_customer_registration_validates_email_and_phone_uniqueness(): void
+    {
+        $registerUrl = route('customer.register', $this->tenant->slug);
+
+        // Duplicate email
+        $dupEmailResponse = $this->from($registerUrl)
+            ->post(route('customer.register.submit', $this->tenant->slug), [
+                'name' => 'Marcus Clone',
+                'email' => 'marcus@example.com',
+                'phone' => '+1 555-7700',
+                'password' => 'Password123!',
+                'password_confirmation' => 'Password123!',
+            ]);
+
+        $dupEmailResponse->assertRedirect($registerUrl);
+        $dupEmailResponse->assertSessionHasErrors(['email' => 'This email is already registered.']);
+
+        // Duplicate phone (already registered to customerUser)
+        $dupPhoneResponse = $this->from($registerUrl)
+            ->post(route('customer.register.submit', $this->tenant->slug), [
+                'name' => 'Marcus Clone Phone',
+                'email' => 'marcus.new@example.com',
+                'phone' => '555-111-2222',
+                'password' => 'Password123!',
+                'password_confirmation' => 'Password123!',
+            ]);
+
+        $dupPhoneResponse->assertRedirect($registerUrl);
+        $dupPhoneResponse->assertSessionHasErrors(['phone' => 'This phone number is already registered.']);
+    }
+
+    public function test_customer_can_update_personal_style_and_cut_notes_in_profile(): void
+    {
+        $this->actingAs($this->customerUser);
+
+        $response = $this->put(route('customer.profile.update', $this->tenant->slug), [
+            'name' => 'Marcus Aurelius',
+            'email' => 'marcus@example.com',
+            'phone' => '555-111-2222',
+            'notes' => '#2 guard on sides, low skin taper fade, leave length on top.',
+        ]);
+
+        $response->assertRedirect();
+        $response->assertSessionHas('success');
+
+        $this->customer->refresh();
+        $this->assertEquals('#2 guard on sides, low skin taper fade, leave length on top.', $this->customer->notes);
+
+        // Verify it displays on the profile page
+        $profileResponse = $this->get(route('customer.profile', $this->tenant->slug));
+        $profileResponse->assertOk();
+        $profileResponse->assertSee('#2 guard on sides, low skin taper fade, leave length on top.');
+    }
+
+    public function test_customer_can_upload_and_remove_profile_avatar(): void
+    {
+        $this->actingAs($this->customerUser);
+
+        $file = \Illuminate\Http\UploadedFile::fake()->image('customer_avatar.jpg', 250, 250);
+
+        $response = $this->put(route('customer.profile.update', $this->tenant->slug), [
+            'name' => 'Marcus Customer',
+            'email' => 'marcus@example.com',
+            'phone' => '555-111-2222',
+            'avatar' => $file,
+        ]);
+
+        $response->assertRedirect();
+        $this->customerUser->refresh();
+        $this->assertNotNull($this->customerUser->avatar_path);
+        \Illuminate\Support\Facades\Storage::disk('public')->assertExists($this->customerUser->avatar_path);
+
+        $headerResp = $this->get(route('customer.profile', $this->tenant->slug));
+        $headerResp->assertSee($this->customerUser->avatar_url);
+
+        // Remove avatar
+        $removeResp = $this->put(route('customer.profile.update', $this->tenant->slug), [
+            'name' => 'Marcus Customer',
+            'email' => 'marcus@example.com',
+            'phone' => '555-111-2222',
+            'remove_avatar' => 1,
+        ]);
+
+        $removeResp->assertRedirect();
+        $this->customerUser->refresh();
+        $this->assertNull($this->customerUser->avatar_path);
+        $this->assertEquals('MC', $this->customerUser->initials);
+    }
+
+    public function test_customer_dashboard_displays_urgency_badge_for_today_appointment(): void
+    {
+        $this->actingAs($this->customerUser);
+
+        $now = Carbon::now();
+        $startTime = $now->copy()->addHour()->format('H:i');
+        $endTime = $now->copy()->addHours(2)->format('H:i');
+
+        Appointment::create([
+            'tenant_id' => $this->tenant->id,
+            'branch_id' => $this->branch->id,
+            'service_id' => $this->service->id,
+            'staff_id' => $this->staff->id,
+            'customer_id' => $this->customer->id,
+            'date' => Carbon::today()->toDateString(),
+            'start_time' => $startTime,
+            'end_time' => $endTime,
+            'price_cents' => 2000,
+            'status' => 'confirmed',
+            'booking_reference' => 'TRM-TODAY1',
+        ]);
+
+        $response = $this->get(route('customer.dashboard', $this->tenant->slug));
+
+        $response->assertOk();
+        $response->assertSee('Today at');
+        $response->assertSee('urgency-today');
+    }
+
+    public function test_customer_dashboard_rebook_button_links_directly_with_service_branch_and_staff(): void
+    {
+        $this->actingAs($this->customerUser);
+
+        $pastApt = Appointment::create([
+            'tenant_id' => $this->tenant->id,
+            'branch_id' => $this->branch->id,
+            'service_id' => $this->service->id,
+            'staff_id' => $this->staff->id,
+            'customer_id' => $this->customer->id,
+            'date' => Carbon::yesterday()->toDateString(),
+            'start_time' => '11:00',
+            'end_time' => '11:20',
+            'price_cents' => 2000,
+            'status' => 'completed',
+            'booking_reference' => 'TRM-PAST01',
+        ]);
+
+        $response = $this->get(route('customer.dashboard', $this->tenant->slug));
+
+        $response->assertOk();
+        $response->assertSee('Rebook &rarr;', false);
+        $expectedUrl = route('booking.index', [
+            $this->tenant->slug,
+            'service_id' => $pastApt->service_id,
+            'branch_id' => $pastApt->branch_id,
+            'staff_id' => $pastApt->staff_id,
+            'direct' => 1,
+        ]);
+        $response->assertSee($expectedUrl);
     }
 }

@@ -18,7 +18,7 @@
     <div style="background:#f8fafc;border:1px solid var(--border);border-radius:12px;padding:24px;margin:24px 0">
         <h3 style="font-size:15px;font-weight:750;margin:0 0 16px;color:var(--text);border-bottom:1px solid var(--border);padding-bottom:10px">Appointment Details</h3>
         
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;font-size:14px">
+        <div class="form-grid-2col" style="font-size:14px">
             <div>
                 <span style="color:var(--muted);font-size:12px;display:block">Service</span>
                 <strong>{{ $appointment->service->name }}</strong>
